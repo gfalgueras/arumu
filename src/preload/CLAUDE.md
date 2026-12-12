@@ -30,7 +30,7 @@ const ALLOWED_INVOKE_CHANNELS = new Set([
 
 ## `ALLOWED_ON_CHANNELS`
 
-Currently only `'app:notification'` — for push events from main → renderer. The `on()` method returns a cleanup function; always call it in `onUnmounted()`.
+Push events from main → renderer: `'query:log'` (driver statements) and `'app:notification'`. The `on()` method returns a cleanup function; always call it in `onUnmounted()`.
 
 ## Build Note
 

@@ -1,69 +1,42 @@
 # Main Process (`src/main/`)
 
-Runs in Node.js — full filesystem, crypto, and native OS access.
+`index.ts` holds all IPC handlers, the in-memory `activeServers` list, config file persistence and window creation.
 
-## `index.ts` Responsibilities
+## Connection lifetime
 
-- Registers all IPC handlers via `ipcMain.handle(...)`.
-- Manages `activeServers: ServerInfo[]` — in-memory list of active server connections.
-- Persists/loads config files from `~/.arumu/`.
-- Creates `BrowserWindow` and sets application menu.
-
-## Adding a New IPC Handler
+DB-backed handlers go through `withDriver(serverName, database, fn)`; don't construct and connect a driver in a handler.
 
 ```ts
-// 1. index.ts
-ipcMain.handle('api:myNewAction', async (_event, serverName: string) => {
-  const server = activeServers.find(s => s.name === serverName);
-  if (!server) throw new Error('Server not found');
-  const driver = new MySQLDriver();
-  try {
-    await driver.connect({ ...server.config!, database: 'mydb' });
-    return await driver.someMethod();
-  } finally {
-    await driver.disconnect();
-  }
-});
-
-// 2. src/preload/index.ts — add 'api:myNewAction' to ALLOWED_INVOKE_CHANNELS
-// 3. src/renderer/services/api.ts — add typed wrapper
+ipcMain.handle('api:myNewAction', async (_event, serverName: string, dbName: string) =>
+  withDriver(serverName, dbName, driver => driver.someMethod(dbName)));
 ```
 
-## Error Handling
+- `connection-pool.ts` leases idle drivers keyed by server + database. A driver is discarded if `fn` throws, and `fn` must not leave a transaction open.
+- **Always pass the database.** PostgreSQL, SQLite and SQL Server ignore the `database` argument of most driver methods and act on whatever the connection was opened with.
+- Call `connectionPool.evict(name)` when a server's config changes or it disconnects.
+- `createDriver()` without `connect()` is used for dialect-only calls (capabilities, types, row-edit and schema previews), so those paths must not require a connection.
+- The sidebar tree is cached on `activeServers`; `invalidateTree()` drops it (`api:executeSql` does so for DDL statements).
 
-Always throw `Error` objects with user-friendly messages. MySQL error codes mapped in `DB_ERROR_MESSAGES` at top of `index.ts`.
+## Drivers
 
-## `drivers/mysql.driver.ts`
+- Run statements through the driver's private `exec()`/`run()` helpers. They feed `queryLogger` and honor dry-run mode; a schema method that calls the client library directly would execute during a preview.
+- Dry-run returns empty results, so statements that depend on a lookup can be missing from the preview.
+- A new driver also needs `createDriver()`, the `type` unions in `shared/types/database.ts`, `queryLogger` wiring in `createWindow()`, and the connection form.
 
-- `mysql2/promise` with single `Connection` (not a pool).
-- `dateStrings: true` — DATE/DATETIME come back as strings (avoids timezone issues).
-- **Case-insensitive column access**: `information_schema` returns columns in different cases by MySQL version. Use `getValue(obj, key)` helper for case-insensitive key lookup.
+MySQL specifics:
 
-### `getTableData` filter logic
+- `exec()` uses `execute()` (prepared-statement protocol), which rejects some statements, including transaction control; `beginTransaction`/`commit`/`rollback` use the `mysql2` methods instead. User queries go through `exec()` too.
+- `dateStrings: true`: DATE/DATETIME come back as strings to avoid timezone shifts.
+- `information_schema` column-name casing varies by server version; read keys case-insensitively.
+- Column `EXTRA` values and FK rules are interpolated into DDL, so they are checked against allowlists. Keep it that way.
 
-1. **Raw WHERE mode**: string contains SQL operators (`=`, `>`, `<`, `LIKE`, `IS NULL`, etc.) → injected as-is after `WHERE`.
-2. **Search mode**: otherwise → `LIKE %?%` across ALL columns.
+## Errors
 
-### Adding a new driver method
+Throw `Error` with a user-readable message. `DB_ERROR_MESSAGES` maps error codes for `api:connect` only. `console.error` and uncaught exceptions are appended to `~/.arumu/error.log`.
 
-1. Add signature to `IDatabaseDriver` in `src/shared/types/database.ts`.
-2. Implement in `MySQLDriver`.
-3. Add `ipcMain.handle` in `index.ts` using connect/disconnect/finally pattern.
+## Config files (`~/.arumu/`)
 
-### Allowlists
-
-Column EXTRA values:
-```ts
-['AUTO_INCREMENT', 'ON UPDATE CURRENT_TIMESTAMP', 'DEFAULT_GENERATED', 'DEFAULT_GENERATED ON UPDATE CURRENT_TIMESTAMP']
-```
-
-FK rules:
-```ts
-['CASCADE', 'NO ACTION', 'RESTRICT', 'SET NULL', 'SET DEFAULT']
-```
-
-## Config Files (`~/.arumu/`)
-
-- `connections.json` — passwords stored as `'enc:' + base64` (when `safeStorage.isEncryptionAvailable()`). Always call `decryptPassword()` after read, `encryptPassword()` before write.
-- `query_history.json` — max 500 entries, newest first. Schema: `{ id, sql, database, serverName, executedAt, duration, rowCount?, error? }`.
-- `snippets.json` — schema: `{ id: string, name: string, sql: string }`.
+- `connections.json`: passwords stored as `enc:<base64>` via `safeStorage`, plaintext if encryption is unavailable. Read and write through `getStoredServers()`/`saveStoredServers()`, which handle this.
+- `state.json` (UI state), `settings.json` (language, theme, density, hotkeys)
+- `query_history.json` (newest first, capped at 500), `snippets.json`
+- `error.log`

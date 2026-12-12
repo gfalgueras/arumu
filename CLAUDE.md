@@ -1,124 +1,71 @@
-# Arumu — SQL Manager
+# CLAUDE.md
 
-Desktop MySQL management GUI. Stack: **Electron + Vue 3 + TypeScript + Tailwind CSS v4**, built with `electron-vite`, packaged with `pnpm`.
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-## Project Layout
-
-```
-src/
-  main/           # Electron main process (Node.js)
-    index.ts      # IPC handlers + window creation + file persistence
-    drivers/
-      mysql.driver.ts   # MySQLDriver — implements IDatabaseDriver
-  preload/
-    index.ts      # contextBridge — exposes window.electronAPI to renderer
-  renderer/       # Vue 3 SPA (browser context)
-    App.vue       # Root: state, tab system, sidebar coordination
-    components/   # UI components
-      ui/         # Base components: BaseButton, BaseInput, SearchInput
-    services/
-      api.ts      # Typed wrappers around window.electronAPI.invoke(...)
-    i18n.ts       # Translations (en, es, ca, fr)
-    hotkeys.ts    # Configurable keyboard shortcuts
-    errorService.ts
-  shared/
-    types/
-      database.ts # Shared TypeScript interfaces (IDatabaseDriver, etc.)
-```
-
-## IPC Architecture
-
-All DB work runs in main process via `ipcMain.handle('api:<name>', ...)`. Preload whitelists channels and exposes `window.electronAPI.invoke(channel, ...args)`. Renderer calls through `src/renderer/services/api.ts`.
-
-**Adding a new IPC channel requires changes in THREE places:**
-1. `src/main/index.ts` — handler
-2. `src/preload/index.ts` — add to `ALLOWED_INVOKE_CHANNELS`
-3. `src/renderer/services/api.ts` — typed wrapper
-
-## Database Driver Pattern
-
-All drivers implement `IDatabaseDriver` (`src/shared/types/database.ts`). Only `MySQLDriver` exists (single connection, not pooled). Details: [src/main/CLAUDE.md](src/main/CLAUDE.md).
-
-## Data Serialization for IPC
-
-Vue Proxy objects and BigInt values cannot cross IPC boundary.
-- `api.ts` calls `clean()` (`JSON.parse(JSON.stringify(obj))`) before sending objects to main.
-- Driver's `getTableData` and `executeQuery` also sanitize with a BigInt replacer.
-
-## Password Encryption
-
-Passwords encrypted via Electron `safeStorage`, format `enc:<base64>`. Details: [src/main/CLAUDE.md](src/main/CLAUDE.md#config-files-arumu).
-
-## Persistence Files (`~/.arumu/`)
-
-| File | Purpose |
-|---|---|
-| `connections.json` | Saved server configs (passwords encrypted) |
-| `state.json` | UI state restored on startup |
-| `settings.json` | Language, theme, hotkeys |
-| `query_history.json` | Last 500 executed queries |
-| `snippets.json` | User-saved SQL snippets |
-| `error.log` | Errors from main + renderer |
-
-## SQL Identifier Escaping
-
-Never hand-roll escaping — every driver implements `escapeIdentifier()` (and
-`escapeStringLiteral()`) for its own dialect:
-```ts
-const sql = `SELECT * FROM ${this.escapeIdentifier(table)}`;
-```
-Drivers with schema-qualified names also have a private `qualified(db, table)`.
-Values in bulk paths should be bound as parameters rather than interpolated —
-see `insertRows()`.
-
-## i18n
-
-All user-visible strings must use `$t('section.key')`. Add new keys to **all four language sections** in `i18n.ts`.
-
-## Theming
-
-Tailwind CSS v4 via `@tailwindcss/vite` (no `tailwind.config.js`). Dark mode uses `dark:` class variant on `document.documentElement`.
-
-## Error Handling
-
-All errors written to `~/.arumu/error.log`. Renderer: [src/renderer/CLAUDE.md](src/renderer/CLAUDE.md#error-handling-errorservicets). Main: [src/main/CLAUDE.md](src/main/CLAUDE.md#error-handling).
+Arumu is a desktop SQL manager (HeidiSQL-inspired): Electron + Vue 3 + TypeScript + Tailwind CSS v4, built with `electron-vite`, packaged with `electron-builder`, managed with `pnpm`.
 
 ## Commands
 
 ```bash
-pnpm dev        # Electron dev server (hot reload)
-pnpm build      # Production bundle
-pnpm typecheck  # vue-tsc type checking
-pnpm test       # vitest
-pnpm lint       # ESLint on src/renderer
+pnpm install
+pnpm dev             # Electron app with hot reload
+pnpm build           # bundle into out/
+pnpm dist            # build + installers into release/
+pnpm typecheck       # tsc (main/preload/shared) + vue-tsc (renderer)
+pnpm lint            # ESLint on src/
+pnpm test            # vitest, watch mode, all suites
+pnpm test:unit       # tests/unit, no Docker
+pnpm test:drivers    # tests/drivers, Docker via testcontainers (SQLite needs none)
+pnpm test:smoke      # boots out/ in Linux containers; run pnpm build first
+
+pnpm exec vitest run tests/drivers/sqlite.test.ts                 # one file
+pnpm exec vitest run tests/drivers/sqlite.test.ts -t "addColumn"  # one test by name
 ```
 
-## Base UI Components (`components/ui/`)
+- Use Node 22.13+ (the SQLite driver and its tests use `node:sqlite`); the README's "18+" is outdated.
+- The Oracle suite skips itself if its container fails to start, and smoke tests skip if `out/` is missing, so a green run does not prove either ran.
+- `tests/` is outside both `typecheck` and `lint`.
+- The pre-commit hook runs `eslint --fix` on staged `src/` files. CI runs only on `v*.*.*` tags (`release-rpm.yml`: build, driver and smoke tests, RPM + DNF repo on GitHub Pages) and runs neither typecheck nor lint.
 
-| Component | Props | Purpose |
-|---|---|---|
-| `BaseButton` | `variant` (primary/secondary/ghost/text/danger/icon), `size` (xs/sm/md), `loading`, `disabled` | All button variants |
-| `BaseInput` | `type`, `placeholder`, `required`, `disabled`, `small` | Form text inputs |
-| `SearchInput` | `modelValue`, `placeholder` | Search input with icon |
+## Architecture
 
-## Component Map
+All database and filesystem work happens in the main process. A request crosses these layers:
 
-| Component | Purpose |
-|---|---|
-| `App.vue` | Root: tab system, server/db/table state, layout |
-| `Sidebar.vue` | Server/DB/table tree navigation |
-| `DataTable.vue` | Paginated editable table, filter/sort/export/import |
-| `TableSchema.vue` | Column editor, indexes, FKs, ALTER SQL preview |
-| `QueryEditor.vue` | CodeMirror SQL editor, multi-tab, history |
-| `ConnectionModal.vue` | Add/edit saved server connections |
-| `SettingsModal.vue` | Language, theme, hotkey config |
-| `ProcessList.vue` | SHOW PROCESSLIST with kill + auto-refresh |
-| `ServerVariables.vue` | SHOW VARIABLES / SHOW GLOBAL STATUS |
-| `QueryHistoryPanel.vue` | Browse and re-use past queries |
-| `QuerySnippetsPanel.vue` | Save/insert/delete SQL snippets |
-| `CsvImportModal.vue` | CSV file picker with column mapping |
-| `LogPanel.vue` | Global error/log panel |
+```
+Vue component → renderer/services/api.ts → preload allowlist → ipcMain.handle (main/index.ts)
+              → withDriver() → connection pool → IDatabaseDriver implementation
+```
 
-## Active Tab System & State Persistence
+**A new IPC channel needs three edits**: the handler in `src/main/index.ts`, `ALLOWED_INVOKE_CHANNELS` in `src/preload/index.ts`, and a typed wrapper in `src/renderer/services/api.ts`.
 
-Owned by `App.vue` — see [src/renderer/CLAUDE.md](src/renderer/CLAUDE.md).
+The reverse direction is narrower: each driver class has a static `queryLogger`, wired up in `createWindow()`, which pushes every statement over `query:log` to the renderer's `LogPanel`.
+
+### Five drivers, one interface
+
+`IDatabaseDriver` (`src/shared/types/database.ts`) is implemented by the MySQL, PostgreSQL, SQLite, SQL Server and Oracle drivers in `src/main/drivers/`. A new interface method must be implemented in all five. Engine differences are exposed to the UI through `getCapabilities()` and `getSupportedTypes()`.
+
+The connection form only offers MySQL, PostgreSQL and SQLite; SQL Server and Oracle have drivers and tests but cannot be selected in the UI.
+
+### Shared pipelines
+
+These replaced per-driver or renderer-side SQL building; extend them instead of adding another copy.
+
+- **Grid row edits**: the renderer sends a `RowEdit`; `drivers/dml.ts` builds bound, dialect-correct SQL, and also the display string for the confirmation dialog.
+- **Schema changes**: `renderer/services/schemaDiff.ts` produces `SchemaChanges`; `drivers/schema-migration.ts` both applies it and previews it (by replaying it in the driver's dry-run mode). It is transactional only where `supportsTransactionalDDL` is true (not MySQL or Oracle).
+- **Table filter box**: `drivers/filter.ts` decides between raw `WHERE` SQL and a `LIKE` search across all columns.
+- **CSV import**: `insertRows()` with `drivers/bulk-insert.ts` batching, inside one transaction.
+
+## Conventions
+
+- **SQL**: quote with the driver's `escapeIdentifier()` / `escapeStringLiteral()`, never by hand, and bind values as parameters.
+- **IPC payloads**: Vue proxies and BigInts cannot cross. `api.ts` passes objects through `clean()`; drivers sanitize result rows.
+- **i18n**: user-visible renderer strings use `$t('section.key')`; add each key to all four languages (`en`, `es`, `ca`, `fr`) in `i18n.ts`.
+- **Bundling**: runtime libraries are bundled into the main output, so they belong in `devDependencies`. Only native modules that must stay external (`oracledb`) go in `dependencies` and `NATIVE_EXTERNALS` in `electron.vite.config.ts`.
+- **UI**: reuse the primitives in `renderer/components/ui/`.
+
+## Where to read more
+
+- [src/main/CLAUDE.md](src/main/CLAUDE.md): connection lifetime, driver rules, files in `~/.arumu/`
+- [src/renderer/CLAUDE.md](src/renderer/CLAUDE.md): app state, persistence, errors, hotkeys, styling
+- [src/preload/CLAUDE.md](src/preload/CLAUDE.md): IPC allowlists
+- [src/shared/CLAUDE.md](src/shared/CLAUDE.md): shared types
