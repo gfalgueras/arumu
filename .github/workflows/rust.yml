@@ -30,10 +30,10 @@ jobs:
             freetype-devel wayland-devel vulkan-loader mariadb-server mariadb \
             postgresql-server postgresql
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # scripts/dev keeps the toolchain and the build inside .dev.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             .dev/rust
@@ -72,9 +72,9 @@ jobs:
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig-dev \
             libfreetype-dev libwayland-dev libvulkan-dev
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -96,7 +96,7 @@ jobs:
           python3 -I packaging/package.py rpm target/release/arumu dist
           python3 -I packaging/package.py deb target/release/arumu dist
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arumu-linux
           path: |
@@ -121,7 +121,7 @@ jobs:
     env:
       DEBIAN_FRONTEND: noninteractive
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: arumu-linux
 
@@ -137,7 +137,7 @@ jobs:
     runs-on: ubuntu-latest
     container: fedora:44
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: arumu-linux
 
@@ -155,9 +155,9 @@ jobs:
       # So that no Visual C++ redistributable has to be installed.
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -186,7 +186,7 @@ jobs:
           if ($installer.ExitCode -ne 0) { exit $installer.ExitCode }
           if (-not (Test-Path "$env:ProgramFiles\Arumu\arumu.exe")) { exit 1 }
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arumu-msi
           path: dist/*.msi
@@ -196,9 +196,9 @@ jobs:
     needs: check
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -218,7 +218,7 @@ jobs:
           python3 -I packaging/package.py dmg target/release/arumu dist
           hdiutil verify dist/*.dmg
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: arumu-dmg
           path: dist/*.dmg

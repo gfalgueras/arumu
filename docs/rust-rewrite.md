@@ -36,6 +36,8 @@ The Linux packages are named `arumu`, version 2.0.0, so installing one replaces 
 
 A `v*.*.*` tag runs `.github/workflows/release.yml`: all of `rust.yml`, then a GitHub release with the four packages and the DNF repository on GitHub Pages (with the three latest releases). The tag must match the version in `Cargo.toml` (`v2.0.0` now), and be on a commit that has these workflows. Anyone with the repository configured gets it with `dnf upgrade`; they type their passwords once again, as they are not read from Electron's files.
 
+To go back: `sudo dnf downgrade arumu-1.0.16`, then `sudo ln -sf /opt/Arumu/arumu /usr/bin/arumu`, as the old package's scripts leave the command missing (the menu entry works without it). The passwords Electron saved are still in `connections.json`.
+
 ## Layout
 
 - `crates/arumu-core`: database drivers (MySQL/MariaDB, PostgreSQL, SQLite), SQL building, CSV/SQL transfer, `~/.arumu` files. No UI dependencies.
@@ -92,7 +94,7 @@ Pending:
 - [ ] SQL Server and Oracle (the Electron connection form does not offer them either)
 - [ ] Windows and macOS: try the app on each (shortcuts use Ctrl on macOS too, as before)
 - [ ] Intel Macs, code signing and notarization, if needed
-- [ ] Tag the first release of this version
+- [x] First release of this version: v2.0.0 (2026-12-12)
 
 Not verified yet: saving to the system keyring; mouse interaction and visual appearance.
 
