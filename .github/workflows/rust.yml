@@ -1,6 +1,10 @@
-# The Rust rewrite: checks, tests and a standard package per platform, kept as
-# build artifacts. Publishing is still done by release-rpm.yml, from the
-# Electron app.
+# The Rust rewrite: checks and tests once, then a standard package per
+# platform, kept as build artifacts. Publishing is still done by
+# release-rpm.yml, from the Electron app.
+#
+# Compiled code cannot be shared between operating systems, so each one builds
+# everything; the two Linux packages come from a single build. Dependencies are
+# cached between runs.
 name: Rust
 
 on:
@@ -9,20 +13,33 @@ on:
   pull_request:
     paths: ['crates/**', 'Cargo.*', 'scripts/dev', 'packaging/**', 'resources/**']
 
+env:
+  # Both only make the cache larger.
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+
 jobs:
-  rpm:
+  check:
     runs-on: ubuntu-latest
-    # A package needs a glibc at least as new as its build machine's.
     container: fedora:44
     steps:
       - name: Install dependencies
         run: |
-          dnf install -y git gcc gcc-c++ pkgconf-pkg-config python3 rpm-build \
+          dnf install -y git gcc gcc-c++ pkgconf-pkg-config python3 \
             libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel fontconfig-devel \
             freetype-devel wayland-devel vulkan-loader mariadb-server mariadb \
             postgresql-server postgresql
 
       - uses: actions/checkout@v4
+
+      # scripts/dev keeps the toolchain and the build inside .dev.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .dev/rust
+            .dev/target
+          key: check-${{ hashFiles('Cargo.lock') }}
+          restore-keys: check-
 
       # The database servers refuse to run as root.
       - name: Prepare a user
@@ -39,22 +56,11 @@ jobs:
       - name: Test
         run: runuser -u builder -- scripts/dev test
 
-      - name: Package
-        run: runuser -u builder -- scripts/dev package rpm
-
-      - name: Install the package
-        run: |
-          dnf install -y .dev/dist/*.rpm
-          ! ldd /usr/bin/arumu | grep 'not found'
-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: arumu-rpm
-          path: .dev/dist/*.rpm
-
-  deb:
+  linux:
+    needs: check
     runs-on: ubuntu-latest
-    # The oldest release supported: Ubuntu 22.04, and so Debian 12, or newer.
+    # A package needs a glibc at least as new as its build machine's, so this is
+    # the oldest release supported.
     container: ubuntu:22.04
     env:
       DEBIAN_FRONTEND: noninteractive
@@ -62,11 +68,20 @@ jobs:
       - name: Install dependencies
         run: |
           apt-get update
-          apt-get install -y git curl ca-certificates build-essential pkg-config python3 \
+          apt-get install -y git curl ca-certificates build-essential pkg-config python3 rpm \
             libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig-dev \
             libfreetype-dev libwayland-dev libvulkan-dev
 
       - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: linux-${{ hashFiles('Cargo.lock') }}
+          restore-keys: linux-
 
       - name: Toolchain
         run: |
@@ -77,25 +92,61 @@ jobs:
         run: cargo build --release -p arumu
 
       - name: Package
-        run: python3 -I packaging/package.py deb target/release/arumu dist
-
-      - name: Install the package
         run: |
-          apt-get install -y ./dist/*.deb
-          ! ldd /usr/bin/arumu | grep 'not found'
+          python3 -I packaging/package.py rpm target/release/arumu dist
+          python3 -I packaging/package.py deb target/release/arumu dist
 
       - uses: actions/upload-artifact@v4
         with:
-          name: arumu-deb
-          path: dist/*.deb
+          name: arumu-linux
+          path: |
+            dist/*.rpm
+            dist/*.deb
+
+  # On a clean system, so that a missing dependency shows.
+  install:
+    needs: linux
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: fedora:44
+            install: dnf install -y ./*.rpm
+          - image: ubuntu:22.04
+            install: apt-get update && apt-get install -y ./*.deb
+          - image: debian:12
+            install: apt-get update && apt-get install -y ./*.deb
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: arumu-linux
+
+      - name: Install the package
+        run: |
+          ${{ matrix.install }}
+          ! ldd /usr/bin/arumu | grep 'not found'
 
   windows:
+    needs: check
     runs-on: windows-latest
     env:
       # So that no Visual C++ redistributable has to be installed.
       RUSTFLAGS: -C target-feature=+crt-static
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: windows-${{ hashFiles('Cargo.lock') }}
+          restore-keys: windows-
 
       # Only the tests that need no database server run here.
       - name: Test
@@ -124,9 +175,19 @@ jobs:
 
   # Apple silicon only, signed ad hoc and not notarized.
   macos:
+    needs: check
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: macos-${{ hashFiles('Cargo.lock') }}
+          restore-keys: macos-
 
       - name: Test
         run: cargo test -p arumu-core

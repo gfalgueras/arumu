@@ -21,11 +21,11 @@ scripts/dev package   # RPM (or DEB) in .dev/dist
 
 ## Packages
 
-Native binaries in each platform's standard package; no AppImage. `packaging/package.py` builds them, and `.github/workflows/rust.yml` does it on each platform.
+Native binaries in each platform's standard package; no AppImage. `packaging/package.py` builds them, and `.github/workflows/rust.yml` does it in CI: checks and tests first, then one build per operating system (compiled code cannot be shared between them), with dependencies cached between runs. A single Linux build on Ubuntu 22.04 gives both the RPM and the DEB, which are then installed on clean Fedora, Ubuntu and Debian images.
 
 | Platform | Package | Runs on | State |
 |---|---|---|---|
-| Fedora and similar | RPM | the build distribution's glibc or newer (CI: Fedora 44) | built and inspected |
+| Fedora and similar | RPM | CI: glibc 2.35 or newer | built and inspected on Fedora; the Ubuntu build has not run |
 | Debian, Ubuntu | DEB | CI: Ubuntu 22.04, Debian 12 or newer | format checked with `dpkg-deb`; not installed yet |
 | Windows | MSI (WiX 5) | x64 | never built |
 | macOS | DMG | Apple silicon; ad-hoc signed, not notarized | never built |
@@ -37,7 +37,7 @@ The Linux packages are named `arumu`, version 2.0.0, so installing one replaces 
 - `crates/arumu-core`: database drivers (MySQL/MariaDB, PostgreSQL, SQLite), SQL building, CSV/SQL transfer, `~/.arumu` files. No UI dependencies.
 - `crates/arumu-app`: the GPUI application (binary `arumu`).
 - `packaging/`: `package.py` and the files each package needs.
-- `.github/workflows/rust.yml`: checks, tests and builds the packages as artifacts. It publishes nothing.
+- `.github/workflows/rust.yml`: checks, tests and keeps the packages as artifacts. It publishes nothing.
 
 The UI uses `gpui-component`, which is built against the `gpui-pre` snapshot rather than the official `gpui` 0.3.0 crate. The pinned versions in `crates/arumu-app/Cargo.toml` move together.
 
