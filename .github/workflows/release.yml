@@ -1,0 +1,103 @@
+# A `v1.2.3` tag runs the whole of rust.yml, publishes its packages as a release
+# and adds the RPM to the DNF repository on GitHub Pages.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]*.[0-9]*.[0-9]*']
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check that the tag names the version being built
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version"
+            exit 1
+          fi
+
+  # Checks, builds and installation tests: nothing is published if one fails.
+  build:
+    needs: version
+    uses: ./.github/workflows/rust.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy-pages.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: arumu-*
+          path: packages
+          merge-multiple: true
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: packages/*
+          fail_on_unmatched_files: true
+
+      - name: Install the repository tool
+        run: sudo apt-get update -qq && sudo apt-get install -y createrepo-c
+
+      - name: Build the Pages site
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p _site/rpm
+
+          # Earlier releases stay in the repository, to go back to.
+          for tag in $(gh release list --limit 3 --json tagName --jq '.[].tagName'); do
+            gh release download "$tag" --pattern '*.rpm' --dir _site/rpm --skip-existing || true
+          done
+          cp packages/*.rpm _site/rpm/
+          cp packaging/arumu.repo _site/
+          createrepo_c _site/rpm/
+
+          cat > _site/install.sh <<'EOF'
+          #!/bin/bash
+          set -e
+          [[ $EUID -ne 0 ]] && { echo "Run as root: sudo bash"; exit 1; }
+          curl -fsSL https://gfalgueras.github.io/arumu/arumu.repo \
+            -o /etc/yum.repos.d/arumu.repo
+          dnf install -y arumu
+          echo "Arumu installed."
+          EOF
+
+          cat > _site/index.html <<'EOF'
+          <!DOCTYPE html>
+          <html lang="en">
+          <head><meta charset="utf-8"><title>Arumu — DNF Repository</title></head>
+          <body>
+          <h1>Arumu SQL Manager</h1>
+          <h2>Install (Fedora)</h2>
+          <pre><code>curl -fsSL https://gfalgueras.github.io/arumu/install.sh | sudo bash</code></pre>
+          <h2>Manual</h2>
+          <pre><code>sudo curl -o /etc/yum.repos.d/arumu.repo https://gfalgueras.github.io/arumu/arumu.repo
+          sudo dnf install arumu</code></pre>
+          <h2>Other platforms</h2>
+          <p>DEB, MSI and DMG packages are in the
+          <a href="https://github.com/gfalgueras/arumu/releases/latest">latest release</a>.</p>
+          </body>
+          </html>
+          EOF
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+      - name: Deploy to GitHub Pages
+        id: deploy-pages
+        uses: actions/deploy-pages@v4

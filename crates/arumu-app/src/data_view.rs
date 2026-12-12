@@ -12,7 +12,7 @@ use arumu_core::transfer::{self, ExportFormat};
 use arumu_core::{CellValue, ColumnInfo, Connection, RowEdit, Sort, TableQuery, Value};
 use gpui::{
     AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription,
+    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, Styled as _, Subscription,
     WeakEntity, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
@@ -66,6 +66,26 @@ fn quick_values(column_type: &str, syntax: Syntax) -> Vec<(SharedString, CellVal
     values
 }
 
+/// Tables whose page, order and filter are kept while others are looked at.
+const REMEMBERED: usize = 24;
+
+/// A connection (by address), database and table.
+type TableKey = (usize, String, String);
+
+struct Remembered {
+    page: u64,
+    sort: Option<Sort>,
+    filter: String,
+    widths: Option<(Vec<String>, Vec<Pixels>)>,
+}
+
+impl Source {
+    fn key(&self) -> TableKey {
+        let connection = Arc::as_ptr(&self.driver).cast::<()>() as usize;
+        (connection, self.database.clone(), self.table.clone())
+    }
+}
+
 struct Source {
     driver: Connection,
     database: String,
@@ -82,8 +102,10 @@ pub struct DataView {
     built_filter: String,
     /// The filter in effect, which the box only replaces on Enter.
     applied_filter: String,
-    sort: Option<Sort>,
-    page: u64,
+    pub(crate) sort: Option<Sort>,
+    pub(crate) page: u64,
+    /// Oldest first.
+    memory: Vec<(TableKey, Remembered)>,
     pub(crate) total: u64,
     /// The user has asked, this session, not to confirm updates or deletions.
     pub(crate) skip_update: bool,
@@ -148,11 +170,23 @@ impl DataView {
                     }
                 },
             ),
-            cx.subscribe_in(&grid, window, |this, _, event: &TableEvent, window, cx| {
-                if let TableEvent::DoubleClickedCell(row, column) = *event {
-                    this.edit_in_place(row, column, None, window, cx);
-                }
-            }),
+            cx.subscribe_in(
+                &grid,
+                window,
+                |this, _, event: &TableEvent, window, cx| match event {
+                    TableEvent::DoubleClickedCell(row, column) => {
+                        this.edit_in_place(*row, *column, None, window, cx);
+                    }
+                    TableEvent::ColumnWidthsChanged(widths) => this.grid.update(cx, |grid, _| {
+                        let delegate = grid.delegate_mut();
+                        let names = delegate.data.columns.clone();
+                        if names.len() == widths.len() {
+                            delegate.widths = Some((names, widths.clone()));
+                        }
+                    }),
+                    _ => {}
+                },
+            ),
         ];
         DataView {
             source: None,
@@ -163,6 +197,7 @@ impl DataView {
             applied_filter: String::new(),
             sort: None,
             page: 0,
+            memory: Vec::new(),
             total: 0,
             skip_update: false,
             skip_delete: false,
@@ -184,24 +219,55 @@ impl DataView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.source = Some(Source {
+        self.remember(cx);
+        let source = Source {
             driver,
             database,
             table,
             columns: Vec::new(),
-        });
-        self.sort = None;
-        self.page = 0;
-        self.applied_filter.clear();
-        self.filter.update(cx, |f, cx| f.set_value("", window, cx));
+        };
+        let key = source.key();
+        self.source = Some(source);
+        let known = self.memory.iter().position(|(k, _)| *k == key);
+        let state = known.map(|i| self.memory.remove(i).1);
+        let (page, sort, filter, widths) = match state {
+            Some(s) => (s.page, s.sort, s.filter, s.widths),
+            None => Default::default(),
+        };
+        self.page = page;
+        self.sort = sort;
+        self.applied_filter = filter.clone();
+        self.filter
+            .update(cx, |f, cx| f.set_value(filter, window, cx));
+        self.grid
+            .update(cx, |grid, _| grid.delegate_mut().widths = widths);
         self.filters.update(cx, |f, cx| f.clear(cx));
         self.built_filter.clear();
         self.clear(cx);
         self.load(window, cx);
     }
 
-    /// Forgets the table if it belongs to `driver`.
+    /// Notes how the table in view is being looked at.
+    fn remember(&mut self, cx: &mut Context<Self>) {
+        let Some(source) = &self.source else { return };
+        let key = source.key();
+        let state = Remembered {
+            page: self.page,
+            sort: self.sort.clone(),
+            filter: self.applied_filter.clone(),
+            widths: self.grid.read(cx).delegate().widths.clone(),
+        };
+        self.memory.retain(|(k, _)| *k != key);
+        self.memory.push((key, state));
+        if self.memory.len() > REMEMBERED {
+            self.memory.remove(0);
+        }
+    }
+
+    /// Forgets the tables that belong to `driver`.
     pub fn close(&mut self, driver: &Connection, cx: &mut Context<Self>) {
+        let connection = Arc::as_ptr(driver).cast::<()>() as usize;
+        self.memory.retain(|(key, _)| key.0 != connection);
         if self
             .source
             .as_ref()
@@ -261,7 +327,7 @@ impl DataView {
                 Ok((columns, driver.table_data(&query).await?))
             })
             .await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if this.generation != generation {
                     return;
                 }
@@ -269,6 +335,12 @@ impl DataView {
                 match response {
                     Ok((columns, page)) => {
                         this.total = page.total;
+                        // Rows may have gone since this page was last seen.
+                        if page.data.rows.is_empty() && this.page > this.last_page() {
+                            this.page = this.last_page();
+                            this.load(window, cx);
+                            return;
+                        }
                         let syntax = this.source.as_ref().map(|s| s.driver.syntax());
                         let quick = page
                             .data

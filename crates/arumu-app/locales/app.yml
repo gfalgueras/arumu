@@ -78,6 +78,14 @@ import.skip: { en: (skip), es: (omitir), ca: (ometre), fr: (ignorer) }
 import.run: { en: Import, es: Importar, ca: Importar, fr: Importer }
 import.invalid: { en: Pick at least one column and no column twice, es: Elige al menos una columna y ninguna dos veces, ca: Tria almenys una columna i cap dues vegades, fr: Choisissez au moins une colonne et aucune deux fois }
 import.done: { en: "%{count} rows imported", es: "%{count} filas importadas", ca: "%{count} files importades", fr: "%{count} lignes importées" }
+schema.edit_index: { en: Edit index, es: Editar índice, ca: Editar índex, fr: Modifier l'index }
+schema.edit_foreign_key: { en: Edit foreign key, es: Editar clave foránea, ca: Editar clau forana, fr: Modifier la clé étrangère }
+app.quit: { en: Quit Arumu, es: Salir de Arumu, ca: Sortir d'Arumu, fr: Quitter Arumu }
+schema.pending: { en: "Changes not applied: %{count}", es: "Cambios sin aplicar: %{count}", ca: "Canvis sense aplicar: %{count}", fr: "Modifications non appliquées : %{count}" }
+schema.undo: { en: Undo last, es: Deshacer el último, ca: Desfer l'últim, fr: Annuler la dernière }
+schema.copy_alter: { en: Copy ALTER, es: Copiar ALTER, ca: Copiar ALTER, fr: Copier ALTER }
+schema.discard: { en: Discard, es: Descartar, ca: Descartar, fr: Abandonner }
+schema.apply: { en: Apply…, es: Aplicar…, ca: Aplicar…, fr: Appliquer… }
 schema.columns: { en: Columns, es: Columnas, ca: Columnes, fr: Colonnes }
 schema.indexes: { en: Indexes, es: Índices, ca: Índexs, fr: Index }
 schema.foreign_keys: { en: Foreign keys, es: Claves foráneas, ca: Claus foranes, fr: Clés étrangères }

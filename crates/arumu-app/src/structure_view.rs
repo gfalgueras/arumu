@@ -2,8 +2,10 @@
 //!
 //! Every change is turned into SQL, shown, and run only once confirmed.
 
+use arumu_core::sql::Syntax;
 use arumu_core::{
-    CancelHandle, ColumnInfo, Connection, ForeignKey, IndexInfo, IndexKind, Result, SchemaChange,
+    CancelHandle, ColumnInfo, Connection, ForeignKey, IndexInfo, IndexKind, Position, Result,
+    SchemaChange,
 };
 use gpui::{
     AppContext as _, ClipboardItem, Context, EventEmitter, InteractiveElement as _, IntoElement,
@@ -12,7 +14,9 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::notification::Notification;
-use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_component::{
+    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
+};
 
 use crate::structure_forms::{ColumnForm, ForeignKeyForm, IndexForm, Submitted};
 use crate::ui::{choices, confirm, notify_error};
@@ -29,7 +33,7 @@ struct Source {
     tables: Vec<SharedString>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Structure {
     pub(crate) columns: Vec<ColumnInfo>,
     pub(crate) indexes: Vec<IndexInfo>,
@@ -37,9 +41,20 @@ pub(crate) struct Structure {
     create: String,
 }
 
+/// A change prepared but not run yet.
+struct Pending {
+    change: SchemaChange,
+    statements: Vec<String>,
+}
+
 pub struct StructureView {
     source: Option<Source>,
+    /// The table as the database has it.
+    loaded: Structure,
+    /// The table as it will be, which is what is shown and edited.
     pub(crate) structure: Structure,
+    pending: Vec<Pending>,
+    applying: bool,
     section: usize,
     pub(crate) loading: bool,
     error: Option<SharedString>,
@@ -72,7 +87,10 @@ impl StructureView {
     pub fn new() -> Self {
         StructureView {
             source: None,
+            loaded: Structure::default(),
             structure: Structure::default(),
+            pending: Vec::new(),
+            applying: false,
             section: 0,
             loading: false,
             error: None,
@@ -95,7 +113,7 @@ impl StructureView {
             .as_ref()
             .is_some_and(|s| s.database == database && s.table == table);
         if !same {
-            self.structure = Structure::default();
+            self.reset();
         }
         self.source = Some(Source {
             driver,
@@ -103,7 +121,10 @@ impl StructureView {
             table,
             tables,
         });
-        self.load(window, cx);
+        // Looking elsewhere and back keeps what was prepared.
+        if self.pending.is_empty() {
+            self.load(window, cx);
+        }
     }
 
     /// Forgets the table if it belongs to `driver`.
@@ -114,10 +135,51 @@ impl StructureView {
             .is_some_and(|s| std::sync::Arc::ptr_eq(&s.driver, driver))
         {
             self.source = None;
-            self.structure = Structure::default();
+            self.reset();
             self.generation += 1;
             cx.notify();
         }
+    }
+
+    fn reset(&mut self) {
+        self.loaded = Structure::default();
+        self.structure = Structure::default();
+        self.pending.clear();
+    }
+
+    /// Shows the loaded table with the pending changes made to it.
+    fn replay(&mut self, cx: &mut Context<Self>) {
+        let mut structure = self.loaded.clone();
+        for pending in &self.pending {
+            pending.change.preview(
+                &mut structure.columns,
+                &mut structure.indexes,
+                &mut structure.foreign_keys,
+            );
+        }
+        self.structure = structure;
+        cx.notify();
+    }
+
+    pub(crate) fn undo(&mut self, cx: &mut Context<Self>) {
+        self.pending.pop();
+        self.replay(cx);
+    }
+
+    fn discard(&mut self, cx: &mut Context<Self>) {
+        self.pending.clear();
+        self.replay(cx);
+    }
+
+    /// What applying would run.
+    fn script(&self) -> String {
+        let statements = self.pending.iter().flat_map(|p| &p.statements);
+        statements.map(|s| format!("{s};\n")).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pending_count(&self) -> usize {
+        self.pending.len()
     }
 
     fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -141,7 +203,10 @@ impl StructureView {
                 }
                 this.loading = false;
                 match response {
-                    Ok(structure) => this.structure = structure,
+                    Ok(structure) => {
+                        this.loaded = structure;
+                        this.replay(cx);
+                    }
                     Err(error) => this.error = Some(error.to_string().into()),
                 }
                 cx.notify();
@@ -150,23 +215,34 @@ impl StructureView {
         .detach();
     }
 
-    /// Shows the SQL for `change` and runs it once confirmed.
+    /// Adds `changes` to what applying will run, or none if one is refused.
     pub(crate) fn request(
         &mut self,
-        change: &SchemaChange,
+        changes: &[SchemaChange],
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let Some(source) = &self.source else { return };
-        let statements =
-            match source
-                .driver
+        let pending = changes.iter().map(|change| {
+            let driver = &source.driver;
+            driver
                 .schema_change_sql(&source.database, &source.table, change)
-            {
-                Ok(statements) => statements,
-                Err(error) => return notify_error(window, cx, error),
-            };
-        let preview: SharedString = format!("{};", statements.join(";\n")).into();
+                .map(|statements| Pending {
+                    change: change.clone(),
+                    statements,
+                })
+        });
+        match pending.collect::<Result<Vec<_>>>() {
+            Ok(pending) => self.pending.extend(pending),
+            Err(error) => return notify_error(window, cx, error),
+        }
+        window.close_all_dialogs(cx);
+        self.replay(cx);
+    }
+
+    /// Shows the script and runs it once confirmed.
+    fn commit(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let preview: SharedString = self.script().into();
         let view = cx.weak_entity();
         confirm(
             window,
@@ -175,39 +251,72 @@ impl StructureView {
             Some(preview),
             tr("edit.run"),
             move |window, cx| {
-                let statements = statements.clone();
-                let _ = view.update(cx, |this, cx| this.apply(statements, window, cx));
+                let _ = view.update(cx, |this, cx| this.apply(window, cx));
             },
         );
     }
 
-    pub(crate) fn apply(
-        &mut self,
-        statements: Vec<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    /// Runs the pending changes. PostgreSQL and SQLite take all of them or none;
+    /// MySQL commits each statement, so those that ran stop being pending.
+    pub(crate) fn apply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = &self.source else { return };
+        if self.applying || self.pending.is_empty() {
+            return;
+        }
         let (driver, database) = (source.driver.clone(), source.database.clone());
+        let atomic = driver.syntax() != Syntax::MySql;
+        let mut statements: Vec<String> = self
+            .pending
+            .iter()
+            .flat_map(|p| p.statements.clone())
+            .collect();
+        if atomic {
+            statements.insert(0, "BEGIN".into());
+            statements.push("COMMIT".into());
+        }
+        self.applying = true;
+        cx.notify();
         cx.spawn_in(window, async move |this, cx| {
             let result = backend::run(async move {
                 let runs = driver
                     .execute(Some(&database), &statements, &CancelHandle::default())
                     .await?;
-                match runs.into_iter().find_map(|run| run.outcome.err()) {
-                    Some(error) => Err(error),
-                    None => Ok(()),
-                }
+                let ran = runs.iter().take_while(|run| run.outcome.is_ok()).count();
+                Ok((ran, runs.into_iter().find_map(|run| run.outcome.err())))
             })
             .await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(()) => {
-                    window.close_all_dialogs(cx);
-                    cx.emit(Changed);
-                    this.load(window, cx);
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.applying = false;
+                let (mut ran, error) = match result {
+                    Ok((ran, error)) => (ran, error),
+                    Err(error) => (0, Some(error)),
+                };
+                if atomic && error.is_some() {
+                    ran = 0;
                 }
-                // An open form stays, so that it can be corrected.
-                Err(error) => notify_error(window, cx, error),
+                // Forget the changes that ran in full.
+                let done = if error.is_none() {
+                    this.pending.len()
+                } else {
+                    let fit = |p: &Pending| {
+                        let fits = ran >= p.statements.len();
+                        ran = ran.saturating_sub(p.statements.len());
+                        fits
+                    };
+                    this.pending
+                        .iter()
+                        .map(fit)
+                        .take_while(|&fits| fits)
+                        .count()
+                };
+                this.pending.drain(..done);
+                if done > 0 {
+                    cx.emit(Changed);
+                }
+                if let Some(error) = error {
+                    notify_error(window, cx, error);
+                }
+                this.load(window, cx);
             });
         })
         .detach();
@@ -235,28 +344,36 @@ impl StructureView {
         });
     }
 
-    fn add_index(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn edit_index(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
         let columns = self
             .structure
             .columns
             .iter()
             .map(|c| c.name.clone())
             .collect();
-        let form = cx.new(|cx| IndexForm::new(columns, window, cx));
+        let original = index.and_then(|i| self.structure.indexes.get(i)).cloned();
+        let title = tr(if original.is_some() {
+            "schema.edit_index"
+        } else {
+            "schema.add_index"
+        });
+        let form = cx.new(|cx| IndexForm::new(columns, original, window, cx));
         self.form_subscription = Some(cx.subscribe_in(
             &form,
             window,
             |this, _, change: &Submitted, window, cx| this.submitted(change, window, cx),
         ));
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .title(tr("schema.add_index"))
-                .w(px(560.))
-                .child(form.clone())
+            dialog.title(title.clone()).w(px(560.)).child(form.clone())
         });
     }
 
-    fn add_foreign_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn edit_foreign_key(
+        &mut self,
+        index: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(source) = &self.source else { return };
         let columns = self
             .structure
@@ -265,18 +382,52 @@ impl StructureView {
             .map(|c| c.name.clone())
             .collect();
         let tables = source.tables.clone();
-        let form = cx.new(|cx| ForeignKeyForm::new(columns, tables, window, cx));
+        let original = index
+            .and_then(|i| self.structure.foreign_keys.get(i))
+            .cloned();
+        let title = tr(if original.is_some() {
+            "schema.edit_foreign_key"
+        } else {
+            "schema.add_foreign_key"
+        });
+        let form = cx.new(|cx| ForeignKeyForm::new(columns, tables, original, window, cx));
         self.form_subscription = Some(cx.subscribe_in(
             &form,
             window,
             |this, _, change: &Submitted, window, cx| this.submitted(change, window, cx),
         ));
         window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .title(tr("schema.add_foreign_key"))
-                .w(px(560.))
-                .child(form.clone())
+            dialog.title(title.clone()).w(px(560.)).child(form.clone())
         });
+    }
+
+    /// Swaps a column with its neighbour. Only MySQL can.
+    pub(crate) fn move_column(
+        &mut self,
+        index: usize,
+        up: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let columns = &self.structure.columns;
+        let position = match (up, index) {
+            (true, 0) => return,
+            (true, 1) => Position::First,
+            (true, _) => Position::After(columns[index - 2].name.clone()),
+            (false, _) => match columns.get(index + 1) {
+                Some(next) => Position::After(next.name.clone()),
+                None => return,
+            },
+        };
+        let Some(column) = columns.get(index).cloned() else {
+            return;
+        };
+        let change = SchemaChange::ModifyColumn {
+            old: column.clone(),
+            column,
+            position,
+        };
+        self.request(&[change], window, cx);
     }
 
     /// Runs `ANALYZE`, `CHECK`… and shows what the server answered.
@@ -334,7 +485,9 @@ impl StructureView {
             .xsmall()
             .label("✕")
             .tooltip(tr("schema.drop"))
-            .on_click(cx.listener(move |this, _, window, cx| this.request(&change, window, cx)))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                this.request(std::slice::from_ref(&change), window, cx)
+            }))
     }
 
     fn render_columns(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
@@ -345,10 +498,15 @@ impl StructureView {
             (180., "schema.default"),
             (180., "schema.extra"),
             (0., "schema.comment"),
-            (60., "schema.actions"),
+            (120., "schema.actions"),
         ]
         .map(|(width, key)| (width, tr(key)));
         let mut rows = vec![Self::row(header.to_vec(), cx).text_color(cx.theme().muted_foreground)];
+        let movable = self
+            .source
+            .as_ref()
+            .is_some_and(|s| s.driver.syntax() == Syntax::MySql);
+        let last = self.structure.columns.len().saturating_sub(1);
         for (index, column) in self.structure.columns.iter().enumerate() {
             let name = if column.primary_key {
                 format!("🔑 {}", column.name)
@@ -371,7 +529,28 @@ impl StructureView {
             rows.push(
                 Self::row(cells, cx).child(
                     h_flex()
-                        .w(px(60.))
+                        .w(px(120.))
+                        .children(
+                            movable
+                                .then(|| {
+                                    [("▲", true, index == 0), ("▼", false, index == last)].map(
+                                        |(label, up, at_end)| {
+                                            Button::new((if up { "up" } else { "down" }, index))
+                                                .ghost()
+                                                .xsmall()
+                                                .label(label)
+                                                .disabled(at_end)
+                                                .on_click(cx.listener(
+                                                    move |this, _, window, cx| {
+                                                        this.move_column(index, up, window, cx)
+                                                    },
+                                                ))
+                                        },
+                                    )
+                                })
+                                .into_iter()
+                                .flatten(),
+                        )
                         .child(
                             Button::new(("edit-column", index))
                                 .ghost()
@@ -398,11 +577,17 @@ impl StructureView {
                 (0., item.columns.join(", ").into()),
             ];
             let drop = SchemaChange::DropIndex(item.clone());
-            rows.push(Self::row(cells, cx).child(self.remove_button(
-                ("drop-index", index),
-                drop,
-                cx,
-            )));
+            let edit =
+                Button::new(("edit-index", index))
+                    .ghost()
+                    .xsmall()
+                    .label("✎")
+                    .tooltip(tr("conn.edit"))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.edit_index(Some(index), window, cx)
+                    }));
+            let remove = self.remove_button(("drop-index", index), drop, cx);
+            rows.push(Self::row(cells, cx).child(edit).child(remove));
         }
         rows
     }
@@ -423,11 +608,16 @@ impl StructureView {
                 (320., rules.into()),
             ];
             let drop = SchemaChange::DropForeignKey(key.name.clone());
-            rows.push(Self::row(cells, cx).child(self.remove_button(
-                ("drop-key", index),
-                drop,
-                cx,
-            )));
+            let edit = Button::new(("edit-key", index))
+                .ghost()
+                .xsmall()
+                .label("✎")
+                .tooltip(tr("conn.edit"))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.edit_foreign_key(Some(index), window, cx)
+                }));
+            let remove = self.remove_button(("drop-key", index), drop, cx);
+            rows.push(Self::row(cells, cx).child(edit).child(remove));
         }
         rows
     }
@@ -450,6 +640,50 @@ impl StructureView {
             h_flex().p_2().justify_end().child(copy),
             v_flex().px_2().children(lines),
         ]
+    }
+}
+
+impl StructureView {
+    fn render_pending(&self, cx: &mut Context<Self>) -> gpui::Div {
+        let count = self.pending.len();
+        h_flex()
+            .px_2()
+            .py_1()
+            .gap_2()
+            .bg(cx.theme().muted)
+            .child(div().flex_1().text_sm().child(SharedString::from(
+                rust_i18n::t!("schema.pending", count = count).to_string(),
+            )))
+            .child(
+                Button::new("undo-change")
+                    .small()
+                    .ghost()
+                    .label(tr("schema.undo"))
+                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
+            )
+            .child(
+                Button::new("copy-alter")
+                    .small()
+                    .ghost()
+                    .label(tr("schema.copy_alter"))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        cx.write_to_clipboard(ClipboardItem::new_string(this.script()));
+                    })),
+            )
+            .child(
+                Button::new("discard-changes")
+                    .small()
+                    .label(tr("schema.discard"))
+                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
+            )
+            .child(
+                Button::new("apply-changes")
+                    .small()
+                    .primary()
+                    .label(tr("schema.apply"))
+                    .disabled(self.applying)
+                    .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
+            )
     }
 }
 
@@ -487,12 +721,14 @@ impl Render for StructureView {
             1 => Some(
                 Button::new("add-index")
                     .label(tr("schema.add_index"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add_index(window, cx))),
+                    .on_click(cx.listener(|this, _, window, cx| this.edit_index(None, window, cx))),
             ),
             2 => Some(
                 Button::new("add-key")
                     .label(tr("schema.add_foreign_key"))
-                    .on_click(cx.listener(|this, _, window, cx| this.add_foreign_key(window, cx))),
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.edit_foreign_key(None, window, cx)),
+                    ),
             ),
             _ => None,
         };
@@ -534,6 +770,7 @@ impl Render for StructureView {
                             .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
                     ),
             )
+            .children((!self.pending.is_empty()).then(|| self.render_pending(cx)))
             .children(self.loading.then(|| div().px_2().child(tr("app.loading"))))
             .children(
                 self.error

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use arumu_core::{CellValue, Rows, Sort, SortDirection, Value};
 use gpui::{
     App, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div, px,
+    ParentElement as _, Pixels, SharedString, Styled as _, WeakEntity, Window, div, px,
 };
 use gpui_component::input::{Escape, Input, InputState};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -45,6 +45,8 @@ pub struct Grid {
     /// Values the menu offers to set in each column, besides `NULL`.
     pub quick: Vec<Vec<(SharedString, CellValue)>>,
     pub editor: Option<CellEditor>,
+    /// Column widths the user has dragged, for the columns of those names.
+    pub widths: Option<(Vec<String>, Vec<Pixels>)>,
 }
 
 impl Grid {
@@ -77,8 +79,12 @@ impl Grid {
                     .unwrap_or(0)
                     .max(name.chars().count() + 3);
                 let width = (longest as f32 * 8. + 24.).clamp(70., 420.);
+                let dragged = self.widths.as_ref().filter(|w| w.0 == data.columns);
+                let width = dragged
+                    .and_then(|w| w.1.get(i).copied())
+                    .unwrap_or(px(width));
                 // Columns are keyed by position: results may repeat names.
-                let column = Column::new(i.to_string(), name.clone()).width(px(width));
+                let column = Column::new(i.to_string(), name.clone()).width(width);
                 if self.on_sort.is_none() {
                     return column;
                 }

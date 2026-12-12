@@ -52,7 +52,7 @@ pnpm exec vitest run tests/drivers/sqlite.test.ts -t "addColumn"  # one test by 
 - Use Node 22.13+ (the SQLite driver and its tests use `node:sqlite`); the README's "18+" is outdated.
 - The Oracle suite skips itself if its container fails to start, and smoke tests skip if `out/` is missing, so a green run does not prove either ran.
 - `tests/` is outside both `typecheck` and `lint`.
-- The pre-commit hook runs `eslint --fix` on staged `src/` files. CI runs only on `v*.*.*` tags (`release-rpm.yml`: build, driver and smoke tests, RPM + DNF repo on GitHub Pages) and runs neither typecheck nor lint.
+- The pre-commit hook runs `eslint --fix` on staged `src/` files. CI no longer builds, tests or releases the Electron app: `v*.*.*` tags release the Rust one (`release.yml`).
 
 ## Architecture
 

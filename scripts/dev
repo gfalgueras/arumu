@@ -118,9 +118,10 @@ def test(args):
     env = environment()
     with_db = shutil.which("mariadbd") is not None and db_start() == 0
     if with_db:
-        env["ARUMU_TEST_MYSQL"] = f"127.0.0.1:{PORT}:arumu:arumu"
+        # A server of your own can be named instead.
+        env.setdefault("ARUMU_TEST_MYSQL", f"127.0.0.1:{PORT}:arumu:arumu")
     if pg_path("pg_ctl") and pg_start() == 0:
-        env["ARUMU_TEST_PG"] = f"127.0.0.1:{PG_PORT}:arumu:arumu"
+        env.setdefault("ARUMU_TEST_PG", f"127.0.0.1:{PG_PORT}:arumu:arumu")
     ok, problems, out = cargo(["test", "--no-fail-fast", *args], env)
     totals = [sum(map(int, n)) for n in zip(*re.findall(
         r"test result: \w+\. (\d+) passed; (\d+) failed", "\n".join(out)))] or [0, 0]

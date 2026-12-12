@@ -16,7 +16,7 @@ use gpui_component::{IndexPath, h_flex, v_flex};
 use crate::tr;
 use crate::ui::choices;
 
-pub struct Submitted(pub SchemaChange);
+pub struct Submitted(pub Vec<SchemaChange>);
 
 type Choice = Entity<SelectState<SearchableVec<SharedString>>>;
 
@@ -197,7 +197,7 @@ impl ColumnForm {
             },
             None => SchemaChange::AddColumn { column, position },
         };
-        cx.emit(Submitted(change));
+        cx.emit(Submitted(vec![change]));
     }
 }
 
@@ -272,6 +272,8 @@ const INDEX_KINDS: [(IndexKind, &str); 5] = [
 ];
 
 pub struct IndexForm {
+    /// The index being changed; `None` when adding one.
+    original: Option<IndexInfo>,
     name: Entity<InputState>,
     kind: usize,
     columns: ColumnPicker,
@@ -280,14 +282,22 @@ pub struct IndexForm {
 impl EventEmitter<Submitted> for IndexForm {}
 
 impl IndexForm {
-    pub fn new(columns: Vec<String>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(
+        columns: Vec<String>,
+        original: Option<IndexInfo>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let shown = original.as_ref();
+        let kind = shown.and_then(|i| INDEX_KINDS.iter().position(|k| k.0 == i.kind));
         IndexForm {
-            name: input("", window, cx),
-            kind: 0,
+            name: input(shown.map_or("", |i| &i.name), window, cx),
+            kind: kind.unwrap_or(0),
             columns: ColumnPicker {
                 columns,
-                picked: Vec::new(),
+                picked: shown.map(|i| i.columns.clone()).unwrap_or_default(),
             },
+            original,
         }
     }
 
@@ -297,7 +307,16 @@ impl IndexForm {
             columns: self.columns.picked.clone(),
             kind: INDEX_KINDS[self.kind].0,
         };
-        cx.emit(Submitted(SchemaChange::AddIndex(index)));
+        // An index cannot be altered: it is dropped and created again.
+        let changes = match &self.original {
+            Some(original) if *original == index => Vec::new(),
+            Some(original) => vec![
+                SchemaChange::DropIndex(original.clone()),
+                SchemaChange::AddIndex(index),
+            ],
+            None => vec![SchemaChange::AddIndex(index)],
+        };
+        cx.emit(Submitted(changes));
     }
 }
 
@@ -320,6 +339,8 @@ impl Render for IndexForm {
 }
 
 pub struct ForeignKeyForm {
+    /// The key being changed; `None` when adding one.
+    original: Option<ForeignKey>,
     name: Entity<InputState>,
     columns: ColumnPicker,
     tables: Vec<SharedString>,
@@ -335,23 +356,32 @@ impl ForeignKeyForm {
     pub fn new(
         columns: Vec<String>,
         tables: Vec<SharedString>,
+        original: Option<ForeignKey>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         // The first rule leaves the engine's default.
         let mut rules = vec![SharedString::from("—")];
         rules.extend(FOREIGN_KEY_RULES.map(SharedString::from));
+        let shown = original.as_ref();
+        let rule = |name: Option<&String>| {
+            let found = name.and_then(|n| FOREIGN_KEY_RULES.iter().position(|r| r == n));
+            found.map_or(0, |i| i + 1)
+        };
+        let table = shown.and_then(|k| tables.iter().position(|t| **t == k.referenced_table));
+        let referenced = shown.map_or("id".to_owned(), |k| k.referenced_columns.join(", "));
         ForeignKeyForm {
-            name: input("", window, cx),
+            name: input(shown.map_or("", |k| &k.name), window, cx),
             columns: ColumnPicker {
                 columns,
-                picked: Vec::new(),
+                picked: shown.map(|k| k.columns.clone()).unwrap_or_default(),
             },
-            table: choice(tables.clone(), 0, window, cx),
+            table: choice(tables.clone(), table.unwrap_or(0), window, cx),
             tables,
-            referenced: input("id", window, cx),
-            on_update: choice(rules.clone(), 0, window, cx),
-            on_delete: choice(rules, 0, window, cx),
+            referenced: input(&referenced, window, cx),
+            on_update: choice(rules.clone(), rule(shown.map(|k| &k.on_update)), window, cx),
+            on_delete: choice(rules, rule(shown.map(|k| &k.on_delete)), window, cx),
+            original,
         }
     }
 
@@ -378,7 +408,15 @@ impl ForeignKeyForm {
             on_update: rule(&self.on_update),
             on_delete: rule(&self.on_delete),
         };
-        cx.emit(Submitted(SchemaChange::AddForeignKey(key)));
+        let changes = match &self.original {
+            Some(original) if *original == key => Vec::new(),
+            Some(original) => vec![
+                SchemaChange::DropForeignKey(original.name.clone()),
+                SchemaChange::AddForeignKey(key),
+            ],
+            None => vec![SchemaChange::AddForeignKey(key)],
+        };
+        cx.emit(Submitted(changes));
     }
 }
 

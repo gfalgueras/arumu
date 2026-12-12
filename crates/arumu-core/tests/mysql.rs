@@ -200,7 +200,7 @@ async fn structure_import_export_and_server() {
         "CREATE TABLE arumu_admin_test.child (id INT AUTO_INCREMENT PRIMARY KEY, \
          parent_id INT, note VARCHAR(20) NOT NULL DEFAULT 'a''b' COMMENT 'it''s', \
          seen TIMESTAMP NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, \
-         twice INT GENERATED ALWAYS AS (id * 2) VIRTUAL)",
+         twice INT GENERATED ALWAYS AS (parent_id * 2) VIRTUAL)",
     ] {
         one(&driver, None, sql).await.unwrap();
     }

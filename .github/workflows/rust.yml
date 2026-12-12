@@ -1,6 +1,5 @@
 # The Rust rewrite: checks and tests once, then a standard package per
-# platform, kept as build artifacts. Publishing is still done by
-# release-rpm.yml, from the Electron app.
+# platform, kept as build artifacts. release.yml calls this and publishes them.
 #
 # Compiled code cannot be shared between operating systems, so each one builds
 # everything; the two Linux packages come from a single build. Dependencies are
@@ -12,6 +11,7 @@ on:
     branches: [rust-rewrite]
   pull_request:
     paths: ['crates/**', 'Cargo.*', 'scripts/dev', 'packaging/**', 'resources/**']
+  workflow_call:
 
 env:
   # Both only make the cache larger.
@@ -128,6 +128,24 @@ jobs:
       - name: Install the package
         run: |
           ${{ matrix.install }}
+          ! ldd /usr/bin/arumu | grep 'not found'
+
+  # People have the Electron RPM installed, whose uninstall script deletes
+  # /usr/bin/arumu, also while upgrading.
+  upgrade:
+    needs: linux
+    runs-on: ubuntu-latest
+    container: fedora:44
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: arumu-linux
+
+      - name: Upgrade from the last Electron release
+        run: |
+          dnf install -y https://github.com/${{ github.repository }}/releases/download/v1.0.16/arumu-1.0.16.x86_64.rpm
+          dnf install -y ./*.rpm
+          test -x /usr/bin/arumu
           ! ldd /usr/bin/arumu | grep 'not found'
 
   windows:

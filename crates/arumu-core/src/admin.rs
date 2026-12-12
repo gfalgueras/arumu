@@ -85,6 +85,65 @@ pub enum SchemaChange {
     DropForeignKey(String),
 }
 
+impl SchemaChange {
+    /// Alters a description of a table as this change would alter the table,
+    /// so that several changes can be prepared before any of them is run.
+    pub fn preview(
+        &self,
+        columns: &mut Vec<ColumnInfo>,
+        indexes: &mut Vec<IndexInfo>,
+        foreign_keys: &mut Vec<ForeignKey>,
+    ) {
+        match self {
+            SchemaChange::AddColumn { column, position } => {
+                let at = place(columns, position).unwrap_or(columns.len());
+                columns.insert(at, column.clone());
+            }
+            SchemaChange::ModifyColumn {
+                old,
+                column,
+                position,
+            } => {
+                let Some(from) = columns.iter().position(|c| c.name == old.name) else {
+                    return;
+                };
+                let primary_key = columns.remove(from).primary_key;
+                let at = place(columns, position).unwrap_or(from);
+                let column = ColumnInfo {
+                    primary_key,
+                    ..column.clone()
+                };
+                columns.insert(at, column.clone());
+                let used = indexes.iter_mut().flat_map(|i| &mut i.columns);
+                let used = used.chain(foreign_keys.iter_mut().flat_map(|k| &mut k.columns));
+                for name in used.filter(|name| **name == old.name) {
+                    name.clone_from(&column.name);
+                }
+            }
+            SchemaChange::DropColumn(name) => {
+                columns.retain(|c| c.name != *name);
+                for index in indexes.iter_mut() {
+                    index.columns.retain(|c| c != name);
+                }
+                indexes.retain(|i| !i.columns.is_empty());
+            }
+            SchemaChange::AddIndex(index) => indexes.push(index.clone()),
+            SchemaChange::DropIndex(index) => indexes.retain(|i| i.name != index.name),
+            SchemaChange::AddForeignKey(key) => foreign_keys.push(key.clone()),
+            SchemaChange::DropForeignKey(name) => foreign_keys.retain(|k| k.name != *name),
+        }
+    }
+}
+
+/// The index `position` stands for, or `None` to leave the choice to the caller.
+fn place(columns: &[ColumnInfo], position: &Position) -> Option<usize> {
+    match position {
+        Position::Unchanged => None,
+        Position::First => Some(0),
+        Position::After(name) => columns.iter().position(|c| c.name == *name).map(|i| i + 1),
+    }
+}
+
 /// How to stop the script that is running.
 #[derive(Clone)]
 pub(crate) enum Cancellation {
@@ -140,4 +199,52 @@ pub trait Admin: Dialect + Send + Sync {
     fn maintenance_operations(&self) -> &'static [&'static str];
     /// Returns what the server answered, one line per message.
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previews_changes_in_order() {
+        let column = |name: &str| ColumnInfo {
+            name: name.into(),
+            ..Default::default()
+        };
+        let mut id = column("id");
+        id.primary_key = true;
+        let mut columns = vec![id.clone(), column("name")];
+        let mut indexes = vec![IndexInfo {
+            name: "by_name".into(),
+            columns: vec!["name".into()],
+            kind: IndexKind::Index,
+        }];
+        let mut keys = Vec::new();
+        let changes = [
+            SchemaChange::AddColumn {
+                column: column("age"),
+                position: Position::After("id".into()),
+            },
+            SchemaChange::ModifyColumn {
+                old: column("name"),
+                column: column("title"),
+                position: Position::First,
+            },
+            SchemaChange::ModifyColumn {
+                old: id,
+                column: column("key"),
+                position: Position::Unchanged,
+            },
+        ];
+        for change in &changes {
+            change.preview(&mut columns, &mut indexes, &mut keys);
+        }
+        let names: Vec<_> = columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["title", "key", "age"]);
+        assert!(columns[1].primary_key);
+        assert_eq!(indexes[0].columns, ["title"]);
+
+        SchemaChange::DropColumn("title".into()).preview(&mut columns, &mut indexes, &mut keys);
+        assert!(indexes.is_empty());
+    }
 }

@@ -24,12 +24,12 @@ mod ui;
 mod workspace;
 
 use arumu_core::storage::Storage;
-use gpui::{AppContext as _, SharedString, WindowOptions, actions};
+use gpui::{AppContext as _, KeyBinding, Menu, MenuItem, SharedString, WindowOptions, actions};
 use gpui_component::Root;
 
 rust_i18n::i18n!("locales", fallback = "en");
 
-actions!(arumu, [RunAll, RunStatement, NewTab, CloseTab]);
+actions!(arumu, [RunAll, RunStatement, NewTab, CloseTab, Quit]);
 
 /// Translates a key from `locales/app.yml`.
 fn tr(key: &str) -> SharedString {
@@ -51,6 +51,13 @@ fn main() {
             settings::apply_language(&settings);
             settings::apply_theme(&settings.theme, None, cx);
             settings::bind_keys(None, &settings.hotkeys, cx);
+            // On macOS an application has to offer this itself.
+            if cfg!(target_os = "macos") {
+                cx.on_action(|_: &Quit, cx| cx.quit());
+                cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+                let quit = MenuItem::action(tr("app.quit"), Quit);
+                cx.set_menus([Menu::new("Arumu").items([quit])]);
+            }
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

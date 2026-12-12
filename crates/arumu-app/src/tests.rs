@@ -191,6 +191,27 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     wait(cx, "the table reached by keyboard", loaded);
     assert!(cx.read(|cx| workspace.read(cx).selected.is_some()));
 
+    // Looking at a table again keeps its filter and order.
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.filter
+                .update(cx, |f, cx| f.set_value("ana", window, cx));
+            this.apply_filter(window, cx);
+        });
+        workspace.update(cx, |this, cx| {
+            this.open_table(name.clone(), db.clone(), "people".into(), window, cx)
+        })
+    });
+    wait(cx, "the remembered rows", loaded);
+    assert_eq!(cx.read(|cx| data.read(cx).total), 1);
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.filter.update(cx, |f, cx| f.set_value("", window, cx));
+            this.apply_filter(window, cx);
+        })
+    });
+    wait(cx, "every row", loaded);
+
     // The dialogs open and draw.
     cx.update(|window, cx| data.update(cx, |this, cx| this.edit_cell(1, 1, window, cx)));
     cx.run_until_parked();
@@ -381,7 +402,7 @@ fn manage_data_structure_and_server(cx: &mut TestAppContext) {
         return;
     };
     let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
-    let (driver, name, dir) = (app.driver.clone(), app.name.clone(), app.dir.clone());
+    let (name, dir) = (app.name.clone(), app.dir.clone());
     let db = app.db.clone();
 
     cx.update(|window, cx| {
@@ -468,17 +489,42 @@ fn manage_data_structure_and_server(cx: &mut TestAppContext) {
         },
         position: Position::Unchanged,
     };
-    cx.update(|window, cx| structure.update(cx, |this, cx| this.request(&change, window, cx)));
+    cx.update(|window, cx| {
+        structure.update(cx, |this, cx| {
+            this.request(std::slice::from_ref(&change), window, cx)
+        })
+    });
     cx.run_until_parked();
-    let sql = driver.schema_change_sql(&db, "people", &change).unwrap();
-    cx.update(|window, cx| structure.update(cx, |this, cx| this.apply(sql, window, cx)));
-    wait(cx, "the new column", |cx| columns(cx, 3));
+    // It is shown before being run.
+    assert!(cx.read(|cx| structure.read(cx).structure.columns.len() == 3));
+    assert_eq!(cx.read(|cx| structure.read(cx).pending_count()), 1);
+    cx.update(|window, cx| structure.update(cx, |this, cx| this.apply(window, cx)));
+    wait(cx, "the new column", |cx| {
+        columns(cx, 3) && cx.read(|cx| structure.read(cx).pending_count() == 0)
+    });
     wait(cx, "the completion names", |cx| {
         cx.read(|cx| {
             let schema = workspace.read(cx).schema.borrow();
             schema
                 .iter()
                 .any(|(_, c)| c.contains(&"nickname".to_owned()))
+        })
+    });
+
+    // A column can be moved.
+    cx.update(|window, cx| {
+        structure.update(cx, |this, cx| {
+            this.move_column(2, true, window, cx);
+            this.apply(window, cx);
+        })
+    });
+    wait(cx, "the new order", |cx| {
+        cx.read(|cx| {
+            let structure = structure.read(cx);
+            let names = structure.structure.columns.iter().map(|c| c.name.as_str());
+            !structure.loading
+                && structure.pending_count() == 0
+                && names.eq(["id", "nickname", "name"])
         })
     });
 
@@ -668,7 +714,44 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     });
     let structure = cx.read(|cx| workspace.read(cx).structure.clone());
     wait(cx, "the columns", |cx| {
-        cx.read(|cx| structure.read(cx).structure.columns.len() == 2)
+        cx.read(|cx| !structure.read(cx).loading && structure.read(cx).structure.columns.len() == 2)
+    });
+
+    // The second change is wrong, so neither is made.
+    let add = SchemaChange::AddColumn {
+        column: ColumnInfo {
+            name: "extra".into(),
+            column_type: "text".into(),
+            nullable: true,
+            ..Default::default()
+        },
+        position: Position::Unchanged,
+    };
+    cx.update(|window, cx| {
+        structure.update(cx, |this, cx| {
+            this.request(&[add.clone(), add.clone()], window, cx);
+            this.apply(window, cx);
+        })
+    });
+    wait(cx, "the failure", |cx| {
+        cx.read(|cx| !structure.read(cx).loading && structure.read(cx).structure.columns.len() == 4)
+    });
+    std::thread::sleep(Duration::from_millis(100));
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| structure.read(cx).pending_count()), 2);
+    cx.update(|window, cx| {
+        structure.update(cx, |this, cx| {
+            this.undo(cx);
+            this.apply(window, cx);
+        })
+    });
+    wait(cx, "the column", |cx| {
+        cx.read(|cx| {
+            let structure = structure.read(cx);
+            !structure.loading
+                && structure.pending_count() == 0
+                && structure.structure.columns.len() == 3
+        })
     });
 
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));

@@ -25,19 +25,23 @@ Native binaries in each platform's standard package; no AppImage. `packaging/pac
 
 | Platform | Package | Runs on | State |
 |---|---|---|---|
-| Fedora and similar | RPM | CI: glibc 2.35 or newer | built and inspected on Fedora; the Ubuntu build has not run |
-| Debian, Ubuntu | DEB | CI: Ubuntu 22.04, Debian 12 or newer | format checked with `dpkg-deb`; not installed yet |
-| Windows | MSI (WiX 5) | x64 | never built |
-| macOS | DMG | Apple silicon; ad-hoc signed, not notarized | never built |
+| Fedora and similar | RPM | CI: glibc 2.35 or newer | built in CI on Ubuntu; installs on a clean Fedora 44 |
+| Debian, Ubuntu | DEB | CI: Ubuntu 22.04, Debian 12 or newer | installs on a clean Ubuntu 22.04 and Debian 12 |
+| Windows | MSI (WiX 5) | x64 | built and installed in CI; the app has not been tried |
+| macOS | DMG | Apple silicon; ad-hoc signed, not notarized | built in CI; the app has not been tried |
 
-The Linux packages are named `arumu`, version 2.0.0, so installing one replaces the Electron RPM (1.0.x). A DEB built by `scripts/dev package deb` on Fedora needs Fedora's glibc: it is only good for checking the packaging.
+The Linux packages are named `arumu`, version 2.0.0, so installing one replaces the Electron RPM (1.0.x). The RPM keeps the binary in `/usr/libexec/arumu` and recreates `/usr/bin/arumu` after the transaction, because the Electron package's uninstall script deletes it even when upgrading. A DEB built by `scripts/dev package deb` on Fedora needs Fedora's glibc: it is only good for checking the packaging.
+
+## Releasing
+
+A `v*.*.*` tag runs `.github/workflows/release.yml`: all of `rust.yml`, then a GitHub release with the four packages and the DNF repository on GitHub Pages (with the three latest releases). The tag must match the version in `Cargo.toml` (`v2.0.0` now), and be on a commit that has these workflows. Anyone with the repository configured gets it with `dnf upgrade`; they type their passwords once again, as they are not read from Electron's files.
 
 ## Layout
 
 - `crates/arumu-core`: database drivers (MySQL/MariaDB, PostgreSQL, SQLite), SQL building, CSV/SQL transfer, `~/.arumu` files. No UI dependencies.
 - `crates/arumu-app`: the GPUI application (binary `arumu`).
 - `packaging/`: `package.py` and the files each package needs.
-- `.github/workflows/rust.yml`: checks, tests and keeps the packages as artifacts. It publishes nothing.
+- `.github/workflows/rust.yml`: checks, tests and keeps the packages as artifacts; `release.yml` publishes them.
 
 The UI uses `gpui-component`, which is built against the `gpui-pre` snapshot rather than the official `gpui` 0.3.0 crate. The pinned versions in `crates/arumu-app/Cargo.toml` move together.
 
@@ -49,12 +53,12 @@ cargo test         # tests needing a server are skipped unless these are set:
 ARUMU_TEST_MYSQL=host:port:user:password ARUMU_TEST_PG=host:port:user:password cargo test
 ```
 
-SQLite is always tested. With MariaDB, the window is also driven headless (`crates/arumu-app/src/tests.rs`). The tests create and drop databases whose names start with `arumu_`.
+The tests have also passed against MySQL 8.4 (`caching_sha2_password`, no TLS); to use a server of your own, set `ARUMU_TEST_MYSQL`. SQLite is always tested. With MariaDB, the window is also driven headless (`crates/arumu-app/src/tests.rs`). The tests create and drop databases whose names start with `arumu_`.
 
 ## Differences from the Electron app
 
 - A script stops at the first failing statement; the Electron app runs the rest.
-- Structure changes are confirmed and run one at a time, so the preview is exactly what runs.
+- Pending structure changes run in the order they were made, each as its own statement, and can be undone one by one. PostgreSQL and SQLite apply all or none; MySQL keeps those that ran.
 - In the new-row form an empty field takes the column's default; type `''` for an empty string.
 - SQLite can add, rename and drop columns and manage indexes. Changes that need the table rebuilt, including foreign keys, are refused.
 - PostgreSQL shows the `public` schema only (as before), and connects without TLS (as before).
@@ -74,9 +78,10 @@ Done:
 - [x] Editing in the cell; cell menu (copy, paste, set NULL or a usual value, delete row); "don't ask again" for the session
 - [x] Arrow keys and enter in the tree
 - [x] CSV import with column mapping; CSV and SQL export
-- [x] Structure: columns, indexes, foreign keys, CREATE statement, table maintenance
+- [x] Structure: columns, indexes, foreign keys, CREATE statement, table maintenance; pending changes with Copy ALTER, apply or discard
 - [x] SQL editor: highlighting, schema-aware completion, run, explain, cancel
 - [x] Query tabs, history, snippets and statement log
+- [x] Page, sort, filter and column widths kept per table; editing of existing indexes and foreign keys; moving columns (MySQL); Cmd+Q and application menu on macOS
 - [x] Process list (auto refresh, kill), server variables and status
 - [x] Settings (language, theme, sidebar density, shortcuts) and session restore
 - [x] Interface in en, es, ca, fr
@@ -85,11 +90,11 @@ Done:
 Pending:
 
 - [ ] SQL Server and Oracle (the Electron connection form does not offer them either)
-- [ ] Windows and macOS: run the CI, fix what it finds, and try the app on each (shortcuts use Ctrl on macOS too)
+- [ ] Windows and macOS: try the app on each (shortcuts use Ctrl on macOS too, as before)
 - [ ] Intel Macs, code signing and notarization, if needed
-- [ ] Publishing a release of this version (`release-rpm.yml` still releases the Electron app)
+- [ ] Tag the first release of this version
 
-Not verified yet: the CI workflow has never run; a real MySQL 8 server (only MariaDB 11.8), in particular `caching_sha2_password` without TLS; saving to the system keyring; mouse interaction and visual appearance.
+Not verified yet: saving to the system keyring; mouse interaction and visual appearance.
 
 ## Performance
 
