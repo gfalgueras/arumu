@@ -1,15 +1,23 @@
 //! Drives the real window, headless, against a MySQL or MariaDB server. Skipped
 //! without one: `ARUMU_TEST_MYSQL=host:port:user:password cargo test`.
 
+use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use arumu_core::storage::Storage;
-use arumu_core::{Driver as _, RowEdit, Value};
-use gpui::{AppContext as _, Entity, TestAppContext, VisualTestContext};
+use arumu_core::storage::{Settings, Storage};
+use arumu_core::transfer::ExportFormat;
+use arumu_core::{CancelHandle, ColumnInfo, Connection, Position, RowEdit, SchemaChange, Value};
+use gpui::{
+    App as GpuiApp, AppContext as _, Context, Empty, Entity, IntoElement, Modifiers, MouseButton,
+    Render, TestAppContext, VisualTestContext, Window,
+};
+use gpui_component::table::{Column, TableDelegate, TableState};
 use gpui_component::{Root, WindowExt as _};
 
 use crate::history_panel::Picked;
-use crate::workspace::Workspace;
+use crate::sidebar::Node;
+use crate::ui::striped_table;
+use crate::workspace::{Panel, View, Workspace};
 
 /// Database work happens on other threads, so poll until the view catches up.
 fn wait(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestContext) -> bool) {
@@ -27,11 +35,20 @@ fn wait(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestCon
     }
 }
 
-#[gpui::test]
-fn browse_edit_and_query(cx: &mut TestAppContext) {
+/// A window connected to the test server, with `database` holding `people`.
+struct App<'a> {
+    cx: &'a mut VisualTestContext,
+    workspace: Entity<Workspace>,
+    driver: Connection,
+    name: String,
+    dir: PathBuf,
+    db: String,
+}
+
+fn start<'a>(cx: &'a mut TestAppContext, database: &str) -> Option<App<'a>> {
     let Ok(spec) = std::env::var("ARUMU_TEST_MYSQL") else {
         eprintln!("skipped: ARUMU_TEST_MYSQL is not set");
-        return;
+        return None;
     };
     let [host, port, user, password]: [&str; 4] = spec
         .splitn(4, ':')
@@ -40,17 +57,18 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         .expect("host:port:user:password");
     cx.executor().allow_parking();
 
-    let dir = std::env::temp_dir().join(format!("arumu-ui-test-{}", std::process::id()));
+    let id = format!("{database}-{}", std::process::id());
+    let dir = std::env::temp_dir().join(format!("arumu-ui-{id}"));
     std::fs::create_dir_all(&dir).unwrap();
     // A name no keyring will know, so the plaintext password is used.
-    let name = format!("ui-test-{}", std::process::id());
+    let name = format!("ui-test-{id}");
     let json = serde_json::json!([{ "name": name, "type": "mysql", "config":
         { "host": host, "port": port.parse::<u16>().unwrap(), "user": user, "password": password } }]);
     std::fs::write(dir.join("connections.json"), json.to_string()).unwrap();
 
     cx.update(|cx| {
         gpui_component::init(cx);
-        crate::bind_keys(cx);
+        crate::settings::bind_keys(None, &Default::default(), cx);
     });
     let storage = Storage::new(&dir);
     let mut workspace: Option<Entity<Workspace>> = None;
@@ -61,32 +79,76 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     });
     let workspace = workspace.unwrap();
 
-    cx.update(|window, cx| workspace.update(cx, |this, cx| this.connect(name.clone(), window, cx)));
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.connect(name.clone(), true, window, cx))
+    });
     wait(cx, "the connection", |cx| {
         cx.read(|cx| workspace.read(cx).sessions.contains_key(&name))
     });
-
     let driver = cx.read(|cx| workspace.read(cx).sessions[&name].driver.clone());
-    let script = [
-        "DROP DATABASE IF EXISTS arumu_ui_test",
-        "CREATE DATABASE arumu_ui_test",
-        "CREATE TABLE arumu_ui_test.people (id INT PRIMARY KEY, name VARCHAR(40))",
-        "INSERT INTO arumu_ui_test.people VALUES (1, 'ana'), (2, 'bo'), (3, NULL)",
-    ]
-    .map(String::from);
-    let result = crate::backend::run({
-        let driver = driver.clone();
-        async move { driver.execute(None, &script).await }
-    });
-    assert!(
-        cx.foreground_executor()
-            .block_test(result)
-            .unwrap()
-            .iter()
-            .all(|run| run.outcome.is_ok())
-    );
 
-    let db = "arumu_ui_test".to_owned();
+    let script = [
+        format!("DROP DATABASE IF EXISTS {database}"),
+        format!("CREATE DATABASE {database}"),
+        format!("CREATE TABLE {database}.people (id INT PRIMARY KEY, name VARCHAR(40))"),
+        format!("INSERT INTO {database}.people VALUES (1, 'ana'), (2, 'bo'), (3, NULL)"),
+    ];
+    execute(cx, &driver, script.to_vec());
+    // The new database appears in the tree after a refresh.
+    cx.update(|window, cx| workspace.update(cx, |this, cx| this.refresh_tree(window, cx)));
+    wait(cx, "the new database", |cx| {
+        cx.read(|cx| {
+            let session = &workspace.read(cx).sessions[&name];
+            session.databases.iter().any(|d| d == database)
+        })
+    });
+    Some(App {
+        cx,
+        workspace,
+        driver,
+        name,
+        dir,
+        db: database.to_owned(),
+    })
+}
+
+fn execute(cx: &mut VisualTestContext, driver: &Connection, script: Vec<String>) {
+    let driver = driver.clone();
+    let result = crate::backend::run(async move {
+        driver
+            .execute(None, &script, &CancelHandle::default())
+            .await
+    });
+    let runs = cx.foreground_executor().block_test(result).unwrap();
+    assert!(runs.iter().all(|run| run.outcome.is_ok()), "{runs:?}");
+}
+
+impl App<'_> {
+    fn finish(self) {
+        let App {
+            cx,
+            workspace,
+            driver,
+            name,
+            dir,
+            db,
+        } = self;
+        execute(cx, &driver, vec![format!("DROP DATABASE {db}")]);
+        cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect(&name, cx)));
+        cx.run_until_parked();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
+
+#[gpui::test]
+fn browse_edit_and_query(cx: &mut TestAppContext) {
+    let Some(app) = start(cx, "arumu_ui_test") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let (driver, name, dir) = (app.driver.clone(), app.name.clone(), app.dir.clone());
+    let db = app.db.clone();
+
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             this.toggle_database(name.clone(), db.clone(), window, cx)
@@ -108,6 +170,26 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len()),
         3
     );
+
+    // The arrows walk the tree from the line clicked last, opening tables.
+    let index = cx.read(|cx| {
+        let nodes = &workspace.read(cx).nodes;
+        nodes
+            .iter()
+            .position(|n| matches!(n, Node::Database { name, .. } if *name == db))
+            .expect("the database")
+    });
+    let line = cx
+        .debug_bounds(Box::leak(format!("node-{index}").into_boxed_str()))
+        .expect("its line");
+    // Clicking collapses it, and enter expands it again.
+    cx.simulate_click(line.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down");
+    wait(cx, "the table reached by keyboard", loaded);
+    assert!(cx.read(|cx| workspace.read(cx).selected.is_some()));
 
     // The dialogs open and draw.
     cx.update(|window, cx| data.update(cx, |this, cx| this.edit_cell(1, 1, window, cx)));
@@ -146,6 +228,65 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     cx.executor().advance_clock(Duration::from_secs(1));
     cx.run_until_parked();
 
+    // A built condition is written into the box and applied.
+    let filters = cx.read(|cx| data.read(cx).filters.clone());
+    cx.update(|window, cx| filters.update(cx, |f, cx| f.add("name".into(), window, cx)));
+    cx.update(|window, cx| filters.update(cx, |f, cx| f.type_into("o'no", window, cx)));
+    wait(cx, "the condition", |cx| {
+        loaded(cx) && cx.read(|cx| data.read(cx).total == 0)
+    });
+    assert_eq!(
+        cx.read(|cx| data.read(cx).filter.read(cx).value().to_string()),
+        "WHERE `name` = 'o\\'no'"
+    );
+    cx.update(|window, cx| filters.update(cx, |f, cx| f.type_into("bo", window, cx)));
+    wait(cx, "the matching row", |cx| {
+        loaded(cx) && cx.read(|cx| data.read(cx).total == 1)
+    });
+
+    // Editing in the cell, without being asked twice.
+    let first = |cx: &mut VisualTestContext| {
+        cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows[0][1].clone())
+    };
+    cx.update(|_, cx| data.update(cx, |this, _| this.skip_update = true));
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.edit_in_place(0, 1, Some("bobby".into()), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("escape");
+    assert!(cx.read(|cx| data.read(cx).grid.read(cx).delegate().editor.is_none()));
+    assert_eq!(first(cx), Value::text("bo"));
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.edit_in_place(0, 1, Some("bobby".into()), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    // The condition still asks for "bo".
+    wait(cx, "the edited row to drop out", |cx| {
+        loaded(cx) && cx.read(|cx| data.read(cx).total == 0)
+    });
+    cx.update(|window, cx| filters.update(cx, |f, cx| f.type_into("bobby", window, cx)));
+    wait(cx, "the edited row", |cx| {
+        loaded(cx) && cx.read(|cx| data.read(cx).total == 1)
+    });
+    assert_eq!(first(cx), Value::text("bobby"));
+
+    // The cell's menu opens with the right button and copies the value.
+    let cell = cx.debug_bounds("cell-0-1").expect("the cell is drawn");
+    cx.simulate_mouse_down(cell.center(), MouseButton::Right, Modifiers::default());
+    cx.simulate_mouse_up(cell.center(), MouseButton::Right, Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("down enter");
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("bobby".into())
+    );
+
     // Opening the table showed the data; Ctrl+T from there opens a second tab.
     let tabs = |cx: &mut VisualTestContext| cx.read(|cx| workspace.read(cx).tabs.len());
     cx.simulate_keystrokes("ctrl-t");
@@ -171,7 +312,6 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         assert_eq!(query.messages.len(), 2);
         assert!(query.error.as_ref().is_some_and(|e| e.contains("nope")));
     });
-
     // One history entry per statement, newest first.
     let history = Storage::new(&dir).history().unwrap();
     assert_eq!(history.len(), 3);
@@ -180,7 +320,9 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     assert_eq!(history[2].database.as_deref(), Some("arumu_ui_test"));
 
     // The panel lists them, and picking one replaces the editor's text.
-    cx.update(|window, cx| workspace.update(cx, |this, cx| this.toggle_history(window, cx)));
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.toggle_panel(Panel::History, window, cx))
+    });
     cx.run_until_parked();
     let panel = cx.read(|cx| workspace.read(cx).history.clone());
     assert_eq!(cx.read(|cx| panel.read(cx).shown.len()), 3);
@@ -214,13 +356,385 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         assert_eq!(reopened.read(cx).tabs[0].name.as_ref(), "Mine");
     });
 
-    let drop = crate::backend::run(async move {
-        driver
-            .execute(None, &["DROP DATABASE arumu_ui_test".into()])
-            .await
+    // A new window reconnects and reopens what was open.
+    let session = Storage::new(&dir).session().unwrap();
+    assert_eq!(session.active_server_names, std::slice::from_ref(&name));
+    assert_eq!(session.expanded_database_ids, [format!("{name}:{db}")]);
+    let reopened =
+        cx.update(|window, cx| cx.new(|cx| Workspace::new(Storage::new(&dir), window, cx)));
+    wait(cx, "the restored connection", |cx| {
+        cx.read(|cx| {
+            reopened
+                .read(cx)
+                .sessions
+                .get(&name)
+                .is_some_and(|s| s.expanded.contains(&db) && s.tables.contains_key(&db))
+        })
     });
-    cx.foreground_executor().block_test(drop).unwrap();
-    cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect(&name, cx)));
+
+    app.finish();
+}
+
+#[gpui::test]
+fn manage_data_structure_and_server(cx: &mut TestAppContext) {
+    let Some(app) = start(cx, "arumu_ui_manage") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let (driver, name, dir) = (app.driver.clone(), app.name.clone(), app.dir.clone());
+    let db = app.db.clone();
+
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.toggle_database(name.clone(), db.clone(), window, cx);
+            this.open_table(name.clone(), db.clone(), "people".into(), window, cx);
+        })
+    });
+    let data = cx.read(|cx| workspace.read(cx).data.clone());
+    let rows = {
+        let data = data.clone();
+        move |cx: &mut VisualTestContext, count: usize| {
+            cx.read(|cx| {
+                !data.read(cx).loading
+                    && data.read(cx).grid.read(cx).delegate().data.rows.len() == count
+            })
+        }
+    };
+    wait(cx, "the rows", |cx| rows(cx, 3));
+
+    // Insert a row through the form.
+    let form = cx.update(|window, cx| data.update(cx, |this, cx| this.insert_form(window, cx)));
+    cx.update(|window, cx| {
+        form.update(cx, |form, cx| {
+            form.type_into("id", "4", window, cx);
+            form.type_into("name", "CONCAT('d', 'i')", window, cx);
+            form.submit(cx);
+        })
+    });
+    wait(cx, "the inserted row", |cx| rows(cx, 4));
+
+    // Import a CSV file.
+    let csv = dir.join("in.csv");
+    std::fs::write(&csv, "ID,name\n5,\"e,f\"\n6,\n").unwrap();
+    cx.update(|window, cx| data.update(cx, |this, cx| this.open_import(csv, window, cx)));
+    wait(cx, "the mapping dialog", |cx| {
+        cx.read(|cx| data.read(cx).import_dialog.is_some())
+    });
+    let dialog = cx.read(|cx| data.read(cx).import_dialog.clone()).unwrap();
+    cx.update(|_, cx| dialog.update(cx, |dialog, cx| dialog.submit(cx)));
+    wait(cx, "the imported rows", |cx| rows(cx, 6));
+
+    // Export everything.
+    let out = dir.join("out.csv");
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.export(ExportFormat::Csv, true, window, cx)
+        })
+    });
+    cx.simulate_new_path_selection({
+        let out = out.clone();
+        move |_| Some(out)
+    });
+    wait(cx, "the exported file", |_| {
+        std::fs::read_to_string(&out).is_ok_and(|text| text.lines().count() == 7)
+    });
+    assert!(
+        std::fs::read_to_string(&out)
+            .unwrap()
+            .contains("4,di\n5,\"e,f\"\n6,\n")
+    );
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+
+    // The structure of the selected table, and a change to it.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.activate(View::Structure, window, cx))
+    });
+    let structure = cx.read(|cx| workspace.read(cx).structure.clone());
+    let columns = {
+        let structure = structure.clone();
+        move |cx: &mut VisualTestContext, count: usize| {
+            cx.read(|cx| {
+                !structure.read(cx).loading && structure.read(cx).structure.columns.len() == count
+            })
+        }
+    };
+    wait(cx, "the columns", |cx| columns(cx, 2));
+    let change = SchemaChange::AddColumn {
+        column: ColumnInfo {
+            name: "nickname".into(),
+            column_type: "varchar(10)".into(),
+            nullable: true,
+            ..Default::default()
+        },
+        position: Position::Unchanged,
+    };
+    cx.update(|window, cx| structure.update(cx, |this, cx| this.request(&change, window, cx)));
+    cx.run_until_parked();
+    let sql = driver.schema_change_sql(&db, "people", &change).unwrap();
+    cx.update(|window, cx| structure.update(cx, |this, cx| this.apply(sql, window, cx)));
+    wait(cx, "the new column", |cx| columns(cx, 3));
+    wait(cx, "the completion names", |cx| {
+        cx.read(|cx| {
+            let schema = workspace.read(cx).schema.borrow();
+            schema
+                .iter()
+                .any(|(_, c)| c.contains(&"nickname".to_owned()))
+        })
+    });
+
+    // Server views.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.activate(View::Processes, window, cx))
+    });
+    let processes = cx.read(|cx| workspace.read(cx).processes.clone());
+    wait(cx, "the processes", |cx| {
+        cx.read(|cx| {
+            !processes
+                .read(cx)
+                .grid
+                .read(cx)
+                .delegate()
+                .data
+                .rows
+                .is_empty()
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.activate(View::Variables, window, cx))
+    });
+    let variables = cx.read(|cx| workspace.read(cx).variables.clone());
+    wait(cx, "the variables", |cx| {
+        cx.read(|cx| {
+            !variables
+                .read(cx)
+                .grid
+                .read(cx)
+                .delegate()
+                .data
+                .rows
+                .is_empty()
+        })
+    });
+
+    // Completion while typing in a query tab.
+    cx.update(|window, cx| {
+        let id = workspace.read(cx).tabs[0].id.clone();
+        workspace.update(cx, |this, cx| this.activate(View::Query(id), window, cx))
+    });
+    let query = cx.read(|cx| workspace.read(cx).active_view()).unwrap();
+    cx.simulate_input("SELECT * FROM peo");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    // The test keyboard also types a newline for Enter, which a real one does not.
+    assert_eq!(
+        cx.read(|cx| query.read(cx).sql(cx)).trim_end(),
+        "SELECT * FROM people"
+    );
+
+    // Explain, then cancel a slow query.
+    let finished = {
+        let query = query.clone();
+        move |cx: &mut VisualTestContext| {
+            cx.read(|cx| !query.read(cx).running && !query.read(cx).messages.is_empty())
+        }
+    };
+    cx.update(|window, cx| query.update(cx, |this, cx| this.explain(window, cx)));
+    wait(cx, "the plan", &finished);
+    assert_eq!(cx.read(|cx| query.read(cx).results.len()), 1);
+    assert!(Storage::new(&dir).history().unwrap().is_empty());
+
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.editor
+                .update(cx, |e, cx| e.set_value("SELECT SLEEP(30)", window, cx));
+            this.run_all(window, cx);
+        })
+    });
+    // Starts the script, then gives the server time to be running it.
+    cx.run_until_parked();
+    std::thread::sleep(Duration::from_millis(500));
+    cx.update(|window, cx| query.update(cx, |this, cx| this.cancel(window, cx)));
+    // Depending on the server, a cancelled SLEEP returns a row or an error.
+    wait(cx, "the cancelled query", |cx| {
+        cx.read(|cx| !query.read(cx).running)
+    });
+
+    // Side panels.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.toggle_panel(Panel::Snippets, window, cx)
+        })
+    });
+    let snippets = cx.read(|cx| workspace.read(cx).snippets.clone());
+    cx.update(|window, cx| snippets.update(cx, |this, cx| this.add("one", "SELECT 1", window, cx)));
+    cx.run_until_parked();
+    assert_eq!(Storage::new(&dir).snippets().unwrap()[0].name, "one");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.toggle_panel(Panel::Log, window, cx))
+    });
+    cx.run_until_parked();
+
+    // Settings take effect at once: the new shortcut replaces the old one.
+    cx.update(|window, cx| workspace.update(cx, |this, cx| this.open_settings(window, cx)));
+    cx.run_until_parked();
+    let mut settings = Settings {
+        language: "es".into(),
+        theme: "dark".into(),
+        menu_density: "compact".into(),
+        ..Default::default()
+    };
+    settings.hotkeys.new_tab = "Ctrl+Y".into();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.apply_settings(settings.clone(), window, cx)
+        })
+    });
+    cx.run_until_parked();
+    assert_eq!(Storage::new(&dir).settings().unwrap(), settings);
+    let tabs = |cx: &mut VisualTestContext| cx.read(|cx| workspace.read(cx).tabs.len());
+    cx.simulate_keystrokes("ctrl-t");
+    assert_eq!(tabs(cx), 1);
+    cx.simulate_keystrokes("ctrl-y");
+    assert_eq!(tabs(cx), 2);
+    crate::settings::apply_language(&Settings {
+        language: "en".into(),
+        ..Default::default()
+    });
+
+    app.finish();
+}
+
+/// Needs no server, so it runs everywhere.
+#[gpui::test]
+fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    let dir = std::env::temp_dir().join(format!("arumu-ui-sqlite-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("notes.sqlite");
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::settings::bind_keys(None, &Default::default(), cx);
+    });
+    let mut workspace: Option<Entity<Workspace>> = None;
+    let (_, cx) = cx.add_window_view(|window, cx| {
+        let view = cx.new(|cx| Workspace::new(Storage::new(&dir), window, cx));
+        workspace = Some(view.clone());
+        Root::new(view, window, cx)
+    });
+    let workspace = workspace.unwrap();
+
+    // The form, switched to SQLite, saves and connects.
+    let form = cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.open_form(None, None, window, cx));
+        workspace.read(cx).form.clone().unwrap()
+    });
+    cx.update(|window, cx| {
+        form.update(cx, |form, cx| {
+            form.pick_engine(2, window, cx);
+            form.fill_file("local", &file.to_string_lossy(), window, cx);
+            form.submit(cx);
+        })
+    });
+    wait(cx, "the connection", |cx| {
+        cx.read(|cx| workspace.read(cx).sessions.contains_key("local"))
+    });
+    let saved = Storage::new(&dir).connections().unwrap();
+    assert_eq!(saved[0].engine, "sqlite");
+
+    let driver = cx.read(|cx| workspace.read(cx).sessions["local"].driver.clone());
+    let script = [
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT)",
+        "INSERT INTO notes VALUES (1, 'hi')",
+    ]
+    .map(String::from);
+    execute(cx, &driver, script.to_vec());
+
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.toggle_database("local".into(), "main".into(), window, cx);
+            this.open_table("local".into(), "main".into(), "notes".into(), window, cx);
+        })
+    });
+    let data = cx.read(|cx| workspace.read(cx).data.clone());
+    wait(cx, "the rows", |cx| {
+        cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len() == 1)
+    });
+    cx.update(|window, cx| data.update(cx, |this, cx| this.edit_cell(0, 1, window, cx)));
+    cx.run_until_parked();
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.activate(View::Structure, window, cx))
+    });
+    let structure = cx.read(|cx| workspace.read(cx).structure.clone());
+    wait(cx, "the columns", |cx| {
+        cx.read(|cx| structure.read(cx).structure.columns.len() == 2)
+    });
+
+    cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));
     cx.run_until_parked();
     std::fs::remove_dir_all(dir).unwrap();
+}
+
+/// Two rows, counting how many get painted, padding rows included.
+struct TwoRows {
+    painted: usize,
+}
+
+impl TableDelegate for TwoRows {
+    fn columns_count(&self, _: &GpuiApp) -> usize {
+        1
+    }
+
+    fn rows_count(&self, _: &GpuiApp) -> usize {
+        2
+    }
+
+    fn column(&self, _: usize, _: &GpuiApp) -> Column {
+        Column::new("value", "value")
+    }
+
+    fn render_td(
+        &mut self,
+        _: usize,
+        _: usize,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        Empty
+    }
+
+    fn render_last_empty_col(
+        &mut self,
+        _: &mut Window,
+        _: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        self.painted += 1;
+        Empty
+    }
+}
+
+struct Striped(Entity<TableState<TwoRows>>);
+
+impl Render for Striped {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        striped_table(&self.0, window, cx)
+    }
+}
+
+/// The stripes reach the bottom without waiting for an unrelated redraw.
+#[gpui::test]
+fn stripes_fill_a_new_table(cx: &mut TestAppContext) {
+    cx.update(gpui_component::init);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        Striped(cx.new(|cx| TableState::new(TwoRows { painted: 0 }, window, cx)))
+    });
+    let table = cx.read(|cx| view.read(cx).0.clone());
+    cx.run_until_parked();
+    cx.update(|_, cx| table.update(cx, |table, _| table.delegate_mut().painted = 0));
+    // Test windows only run frame callbacks when asked to.
+    cx.update(|window, cx| window.simulate_next_frame(cx));
+    cx.run_until_parked();
+    let painted = cx.read(|cx| table.read(cx).delegate().painted);
+    assert!(painted > 10, "only {painted} rows painted");
 }

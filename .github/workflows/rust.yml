@@ -1,0 +1,145 @@
+# The Rust rewrite: checks, tests and a standard package per platform, kept as
+# build artifacts. Publishing is still done by release-rpm.yml, from the
+# Electron app.
+name: Rust
+
+on:
+  push:
+    branches: [rust-rewrite]
+  pull_request:
+    paths: ['crates/**', 'Cargo.*', 'scripts/dev', 'packaging/**', 'resources/**']
+
+jobs:
+  rpm:
+    runs-on: ubuntu-latest
+    # A package needs a glibc at least as new as its build machine's.
+    container: fedora:44
+    steps:
+      - name: Install dependencies
+        run: |
+          dnf install -y git gcc gcc-c++ pkgconf-pkg-config python3 rpm-build \
+            libxkbcommon-devel libxkbcommon-x11-devel libxcb-devel fontconfig-devel \
+            freetype-devel wayland-devel vulkan-loader mariadb-server mariadb \
+            postgresql-server postgresql
+
+      - uses: actions/checkout@v4
+
+      # The database servers refuse to run as root.
+      - name: Prepare a user
+        run: |
+          useradd --create-home builder
+          chown -R builder "$GITHUB_WORKSPACE"
+
+      - name: Toolchain
+        run: runuser -u builder -- scripts/dev setup
+
+      - name: Check
+        run: runuser -u builder -- scripts/dev check
+
+      - name: Test
+        run: runuser -u builder -- scripts/dev test
+
+      - name: Package
+        run: runuser -u builder -- scripts/dev package rpm
+
+      - name: Install the package
+        run: |
+          dnf install -y .dev/dist/*.rpm
+          ! ldd /usr/bin/arumu | grep 'not found'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arumu-rpm
+          path: .dev/dist/*.rpm
+
+  deb:
+    runs-on: ubuntu-latest
+    # The oldest release supported: Ubuntu 22.04, and so Debian 12, or newer.
+    container: ubuntu:22.04
+    env:
+      DEBIAN_FRONTEND: noninteractive
+    steps:
+      - name: Install dependencies
+        run: |
+          apt-get update
+          apt-get install -y git curl ca-certificates build-essential pkg-config python3 \
+            libxkbcommon-dev libxkbcommon-x11-dev libxcb1-dev libfontconfig-dev \
+            libfreetype-dev libwayland-dev libvulkan-dev
+
+      - uses: actions/checkout@v4
+
+      - name: Toolchain
+        run: |
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Build
+        run: cargo build --release -p arumu
+
+      - name: Package
+        run: python3 -I packaging/package.py deb target/release/arumu dist
+
+      - name: Install the package
+        run: |
+          apt-get install -y ./dist/*.deb
+          ! ldd /usr/bin/arumu | grep 'not found'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arumu-deb
+          path: dist/*.deb
+
+  windows:
+    runs-on: windows-latest
+    env:
+      # So that no Visual C++ redistributable has to be installed.
+      RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v4
+
+      # Only the tests that need no database server run here.
+      - name: Test
+        run: cargo test -p arumu-core
+
+      - name: Build
+        run: cargo build --release -p arumu
+
+      - name: Package
+        run: |
+          dotnet tool install --global wix --version 5.0.2
+          python -I packaging/package.py msi target/release/arumu.exe dist
+
+      - name: Install the package
+        shell: pwsh
+        run: |
+          $msi = (Get-ChildItem dist/*.msi).FullName
+          $installer = Start-Process msiexec -ArgumentList '/i', "`"$msi`"", '/qn' -Wait -PassThru
+          if ($installer.ExitCode -ne 0) { exit $installer.ExitCode }
+          if (-not (Test-Path "$env:ProgramFiles\Arumu\arumu.exe")) { exit 1 }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arumu-msi
+          path: dist/*.msi
+
+  # Apple silicon only, signed ad hoc and not notarized.
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: cargo test -p arumu-core
+
+      - name: Build
+        run: cargo build --release -p arumu
+
+      - name: Package
+        run: |
+          python3 -I packaging/package.py dmg target/release/arumu dist
+          hdiutil verify dist/*.dmg
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: arumu-dmg
+          path: dist/*.dmg

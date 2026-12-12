@@ -1,54 +1,77 @@
-//! A read-only, virtualized grid over a result set.
+//! A virtualized grid over a result set, with a menu on each cell.
 
 use std::rc::Rc;
 
-use arumu_core::{Rows, Sort, SortDirection, Value};
+use arumu_core::{CellValue, Rows, Sort, SortDirection, Value};
 use gpui::{
-    App, Context, IntoElement, ParentElement as _, SharedString, Styled as _, Window, div, px,
+    App, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, SharedString, Styled as _, WeakEntity, Window, div, px,
 };
-use gpui_component::ActiveTheme as _;
+use gpui_component::input::{Escape, Input, InputState};
+use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
 use gpui_component::table::{Column, ColumnSort, TableDelegate, TableState};
+use gpui_component::{ActiveTheme as _, Sizable as _};
+
+use crate::tr;
 
 /// Longer cells are cut for display; the full value is kept.
 const MAX_SHOWN_CHARS: usize = 300;
 
 type SortHandler = Rc<dyn Fn(Option<Sort>, &mut Window, &mut App)>;
+type ActionHandler = Rc<dyn Fn(CellAction, usize, usize, &mut Window, &mut App)>;
+
+/// What a cell asks of the table it belongs to.
+#[derive(Clone)]
+pub enum CellAction {
+    Edit,
+    Paste,
+    Set(CellValue),
+    DeleteRow,
+}
+
+/// The cell being edited in place.
+pub struct CellEditor {
+    pub row: usize,
+    pub column: usize,
+    pub input: Entity<InputState>,
+}
 
 #[derive(Default)]
 pub struct Grid {
     pub data: Rows,
     columns: Vec<Column>,
-    /// Display text per cell, `None` for NULL, prepared once so that scrolling
-    /// does not allocate.
-    shown: Vec<Vec<Option<SharedString>>>,
     on_sort: Option<SortHandler>,
+    on_action: Option<ActionHandler>,
+    /// Values the menu offers to set in each column, besides `NULL`.
+    pub quick: Vec<Vec<(SharedString, CellValue)>>,
+    pub editor: Option<CellEditor>,
 }
 
 impl Grid {
-    /// A grid whose headers ask `on_sort` to reorder the data.
-    pub fn sortable(on_sort: impl Fn(Option<Sort>, &mut Window, &mut App) + 'static) -> Self {
+    /// A grid over a table: its headers ask `on_sort` to reorder the data, and
+    /// its cells ask `on_action` to change it.
+    pub fn editable(
+        on_sort: impl Fn(Option<Sort>, &mut Window, &mut App) + 'static,
+        on_action: impl Fn(CellAction, usize, usize, &mut Window, &mut App) + 'static,
+    ) -> Self {
         Grid {
             on_sort: Some(Rc::new(on_sort)),
+            on_action: Some(Rc::new(on_action)),
             ..Default::default()
         }
     }
 
     pub fn set(&mut self, data: Rows, sort: Option<&Sort>) {
-        self.shown = data
-            .rows
-            .iter()
-            .map(|row| row.iter().map(display).collect())
-            .collect();
         self.columns = data
             .columns
             .iter()
             .enumerate()
             .map(|(i, name)| {
-                let longest = self
-                    .shown
+                let longest = data
+                    .rows
                     .iter()
                     .take(100)
-                    .filter_map(|row| row[i].as_ref())
+                    .filter_map(|row| display(&row[i]))
                     .map(|s| s.chars().count())
                     .max()
                     .unwrap_or(0)
@@ -67,7 +90,64 @@ impl Grid {
             })
             .collect();
         self.data = data;
+        self.editor = None;
     }
+
+    /// The whole value of a cell, as copied to the clipboard.
+    fn full_text(&self, row: usize, column: usize) -> String {
+        match self.data.rows.get(row).and_then(|r| r.get(column)) {
+            Some(Value::Text(text)) => text.to_string(),
+            Some(Value::Binary(bytes)) => {
+                let hex: String = bytes.iter().map(|b| format!("{b:02X}")).collect();
+                format!("0x{hex}")
+            }
+            Some(Value::Null) | None => String::new(),
+        }
+    }
+}
+
+fn cell_menu(
+    grid: &WeakEntity<TableState<Grid>>,
+    (row, column): (usize, usize),
+    menu: PopupMenu,
+    cx: &mut App,
+) -> PopupMenu {
+    let Some(state) = grid.upgrade() else {
+        return menu;
+    };
+    let delegate = state.read(cx).delegate();
+    let text = delegate.full_text(row, column);
+    let menu = menu.item(
+        PopupMenuItem::new(tr("cell.copy")).on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+        }),
+    );
+    let Some(on_action) = delegate.on_action.clone() else {
+        return menu;
+    };
+    let item = |label: SharedString, action: CellAction| {
+        let on_action = on_action.clone();
+        PopupMenuItem::new(label).on_click(move |_, window, cx| {
+            let (on_action, action) = (on_action.clone(), action.clone());
+            // Once the menu has gone, so that a dialog or input keeps the focus.
+            window.defer(cx, move |window, cx| {
+                on_action(action, row, column, window, cx)
+            });
+        })
+    };
+    let mut menu = menu
+        .item(item(tr("cell.paste"), CellAction::Paste))
+        .separator()
+        .item(item(tr("cell.edit"), CellAction::Edit))
+        .item(item(
+            tr("edit.set_null"),
+            CellAction::Set(CellValue::Value(Value::Null)),
+        ));
+    for (label, value) in delegate.quick.get(column).into_iter().flatten() {
+        menu = menu.item(item(label.clone(), CellAction::Set(value.clone())));
+    }
+    menu.separator()
+        .item(item(tr("edit.delete_row"), CellAction::DeleteRow))
 }
 
 fn display(value: &Value) -> Option<SharedString> {
@@ -99,7 +179,7 @@ impl TableDelegate for Grid {
     }
 
     fn rows_count(&self, _: &App) -> usize {
-        self.shown.len()
+        self.data.rows.len()
     }
 
     fn column(&self, col_ix: usize, _: &App) -> Column {
@@ -137,10 +217,36 @@ impl TableDelegate for Grid {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
-        match self.shown.get(row_ix).and_then(|row| row.get(col_ix)) {
-            Some(Some(text)) => div().truncate().child(text.clone()),
-            _ => div().text_color(cx.theme().muted_foreground).child("NULL"),
+        let at = (row_ix, col_ix);
+        if let Some(editor) = self.editor.as_ref().filter(|e| (e.row, e.column) == at) {
+            let cancel = cx.listener(|table, _: &Escape, window, cx| {
+                table.delegate_mut().editor = None;
+                // The input goes away, and shortcuts need something focused.
+                table.focus_handle(cx).focus(window, cx);
+                cx.notify();
+            });
+            return div()
+                .size_full()
+                .on_action(cancel)
+                .child(Input::new(&editor.input).xsmall())
+                .into_any_element();
         }
+        // Only the cells on screen are formatted, so large results cost nothing.
+        let value = self.data.rows.get(row_ix).and_then(|row| row.get(col_ix));
+        let cell = div()
+            .id(("cell", row_ix << 16 | col_ix))
+            .debug_selector(move || format!("cell-{row_ix}-{col_ix}"))
+            .size_full()
+            .flex()
+            .items_center();
+        let text = div().w_full().truncate();
+        let cell = cell.child(match value.and_then(display) {
+            Some(value) => text.child(value),
+            None => text.text_color(cx.theme().muted_foreground).child("NULL"),
+        });
+        let grid = cx.weak_entity();
+        cell.context_menu(move |menu, _, cx| cell_menu(&grid, at, menu, cx))
+            .into_any_element()
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {

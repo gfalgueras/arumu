@@ -1,13 +1,21 @@
 //! Everything Arumu does that is not drawing: database access, SQL building and
 //! the files in `~/.arumu`. Has no UI dependencies, so it is testable headless.
 
+pub mod admin;
 pub mod driver;
 pub mod error;
+pub mod log;
 pub mod mysql;
+pub mod postgres;
 pub mod sql;
+pub mod sqlite;
 pub mod storage;
+pub mod transfer;
 pub mod types;
 
-pub use driver::{Dialect, Driver};
+pub use admin::{
+    Admin, CancelHandle, ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position, SchemaChange,
+};
+pub use driver::{Connection, Dialect, Driver, connect};
 pub use error::{Error, Result};
 pub use types::*;

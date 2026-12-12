@@ -32,12 +32,7 @@ impl<D: Dialect + ?Sized> Builder<'_, D> {
         let shown = match value {
             Value::Null => return self.raw("NULL"),
             Value::Text(s) => self.dialect.escape_literal(s),
-            Value::Binary(b) => {
-                format!(
-                    "X'{}'",
-                    b.iter().map(|b| format!("{b:02X}")).collect::<String>()
-                )
-            }
+            Value::Binary(b) => self.dialect.binary_literal(b),
         };
         self.out
             .sql

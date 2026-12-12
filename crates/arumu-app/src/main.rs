@@ -1,16 +1,30 @@
+// No console window beside the application on Windows.
+#![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
+
 mod backend;
+mod completion;
 mod connection_form;
 mod data_view;
+mod filters;
 mod grid;
 mod history_panel;
+mod import_dialog;
+mod panels;
 mod query_tabs;
 mod query_view;
+mod row_form;
+mod server_view;
+mod settings;
+mod sidebar;
+mod structure_forms;
+mod structure_view;
 #[cfg(test)]
 mod tests;
+mod ui;
 mod workspace;
 
 use arumu_core::storage::Storage;
-use gpui::{AppContext as _, KeyBinding, SharedString, WindowOptions, actions};
+use gpui::{AppContext as _, SharedString, WindowOptions, actions};
 use gpui_component::Root;
 
 rust_i18n::i18n!("locales", fallback = "en");
@@ -22,45 +36,21 @@ fn tr(key: &str) -> SharedString {
     rust_i18n::t!(key).to_string().into()
 }
 
-/// The language saved in `settings.json`, or the system's when it is `auto`.
-fn locale(storage: &Storage) -> &'static str {
-    let saved = std::fs::read_to_string(storage.dir().join("settings.json"))
-        .ok()
-        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
-        .and_then(|json| json["language"].as_str().map(str::to_owned))
-        .filter(|language| language != "auto")
-        .or_else(|| std::env::var("LC_ALL").ok().filter(|v| !v.is_empty()))
-        .or_else(|| std::env::var("LANG").ok())
-        .unwrap_or_default();
-    ["es", "ca", "fr"]
-        .into_iter()
-        .find(|l| saved.starts_with(l))
-        .unwrap_or("en")
-}
-
-fn bind_keys(cx: &mut gpui::App) {
-    cx.bind_keys([
-        KeyBinding::new("f9", RunAll, None),
-        KeyBinding::new("shift-f9", RunStatement, None),
-        KeyBinding::new("ctrl-t", NewTab, None),
-        KeyBinding::new("ctrl-w", CloseTab, None),
-    ]);
-}
-
 fn main() {
     let Some(storage) = Storage::default_location() else {
         eprintln!("cannot find the home directory");
         std::process::exit(1);
     };
-    let language = locale(&storage);
-    rust_i18n::set_locale(language);
+    // A file that cannot be read is reported by the window.
+    let settings = storage.settings().unwrap_or_default();
 
     gpui_platform::application()
         .with_assets(gpui_kit_assets::Assets)
         .run(move |cx| {
             gpui_component::init(cx);
-            gpui_component::set_locale(language);
-            bind_keys(cx);
+            settings::apply_language(&settings);
+            settings::apply_theme(&settings.theme, None, cx);
+            settings::bind_keys(None, &settings.hotkeys, cx);
             cx.on_window_closed(|cx, _| {
                 if cx.windows().is_empty() {
                     cx.quit();

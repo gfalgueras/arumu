@@ -1,5 +1,7 @@
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionConfig {
+    /// The database file, for engines that have no server.
+    pub file_path: String,
     pub host: String,
     pub port: u16,
     pub user: String,
@@ -26,17 +28,6 @@ impl Value {
 pub struct TableInfo {
     pub name: String,
     pub size_bytes: u64,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ColumnInfo {
-    pub name: String,
-    /// Full declared type, e.g. `int unsigned` or `varchar(255)`.
-    pub column_type: String,
-    pub nullable: bool,
-    pub primary_key: bool,
-    pub default: Option<String>,
-    pub extra: String,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,6 +57,8 @@ pub struct TableQuery {
 pub struct Rows {
     pub columns: Vec<String>,
     pub rows: Vec<Vec<Value>>,
+    /// More rows existed than were kept.
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone)]

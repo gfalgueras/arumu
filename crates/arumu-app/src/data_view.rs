@@ -1,26 +1,73 @@
 //! The paginated, sortable, editable contents of one table.
 
+use std::cell::Cell;
+use std::fs::File;
+use std::io::{BufWriter, Write as _};
+use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use arumu_core::mysql::MySqlDriver;
-use arumu_core::{CellValue, ColumnInfo, Driver as _, RowEdit, Sort, TableQuery, Value};
+use arumu_core::sql::Syntax;
+use arumu_core::transfer::{self, ExportFormat};
+use arumu_core::{CellValue, ColumnInfo, Connection, RowEdit, Sort, TableQuery, Value};
 use gpui::{
-    AppContext as _, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
-    Render, SharedString, Styled as _, Subscription, WeakEntity, Window, div, px,
+    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription,
+    WeakEntity, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::notification::Notification;
-use gpui_component::table::{DataTable, TableEvent, TableState};
+use gpui_component::table::{TableEvent, TableState};
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
-use crate::grid::Grid;
+use crate::filters::{Changed, FilterBar};
+use crate::grid::{CellAction, CellEditor, Grid};
+use crate::import_dialog::{Import, ImportDialog};
+use crate::row_form::{NewRow, RowForm};
+use crate::ui::{notify_error, striped_table};
 use crate::{backend, tr};
 
 const PAGE_SIZE: u64 = 500;
 
+/// Values that a column of this type is often set to.
+fn quick_values(column_type: &str, syntax: Syntax) -> Vec<(SharedString, CellValue)> {
+    let kind = column_type.to_ascii_lowercase();
+    let expr = |sql: &str| (sql.to_owned().into(), CellValue::Expr(sql.to_owned()));
+    let text = |label: &str, value: &str| {
+        let value = CellValue::Value(Value::text(value));
+        (label.to_owned().into(), value)
+    };
+    let mysql = syntax == Syntax::MySql;
+    let mut values = Vec::new();
+    if kind.starts_with("datetime") || kind.starts_with("timestamp") {
+        if syntax != Syntax::Sqlite {
+            values.push(expr(if mysql { "NOW()" } else { "now()" }));
+        }
+        values.push(expr("CURRENT_TIMESTAMP"));
+    } else if kind == "date" {
+        values.push(expr("CURRENT_DATE"));
+    } else if kind.starts_with("uuid") && syntax != Syntax::Sqlite {
+        values.push(expr(if mysql { "UUID()" } else { "gen_random_uuid()" }));
+    } else if kind.starts_with("tinyint") || kind.starts_with("bool") {
+        let numbers = mysql || syntax == Syntax::Sqlite;
+        let (yes, no) = if numbers {
+            ("1", "0")
+        } else {
+            ("true", "false")
+        };
+        values.push(text("TRUE", yes));
+        values.push(text("FALSE", no));
+    } else if kind.starts_with("json") {
+        values.push(text("{}", "{}"));
+        values.push(text("[]", "[]"));
+    }
+    values
+}
+
 struct Source {
-    driver: Arc<MySqlDriver>,
+    driver: Connection,
     database: String,
     table: String,
     columns: Vec<ColumnInfo>,
@@ -30,31 +77,68 @@ pub struct DataView {
     source: Option<Source>,
     pub(crate) grid: Entity<TableState<Grid>>,
     pub(crate) filter: Entity<InputState>,
+    pub(crate) filters: Entity<FilterBar>,
+    /// What the conditions last wrote into the box.
+    built_filter: String,
     /// The filter in effect, which the box only replaces on Enter.
     applied_filter: String,
     sort: Option<Sort>,
     page: u64,
     pub(crate) total: u64,
+    /// The user has asked, this session, not to confirm updates or deletions.
+    pub(crate) skip_update: bool,
+    pub(crate) skip_delete: bool,
     pub(crate) loading: bool,
     error: Option<SharedString>,
     /// Bumped on every load so that a late response is dropped.
     generation: u64,
+    pub(crate) import_dialog: Option<Entity<ImportDialog>>,
+    /// Keeps the open insert or import dialog connected.
+    form_subscription: Option<Subscription>,
+    /// Listens to the input of the cell being edited.
+    edit_subscription: Option<Subscription>,
     _subscriptions: Vec<Subscription>,
 }
 
 impl DataView {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let view: WeakEntity<Self> = cx.weak_entity();
-        let delegate = Grid::sortable(move |sort, window, cx| {
-            let _ = view.update(cx, |this, cx| {
-                this.sort = sort;
-                this.page = 0;
-                this.load(window, cx);
-            });
-        });
+        let actions = view.clone();
+        let delegate = Grid::editable(
+            move |sort, window, cx| {
+                let _ = view.update(cx, |this, cx| {
+                    this.sort = sort;
+                    this.page = 0;
+                    this.load(window, cx);
+                });
+            },
+            move |action, row, column, window, cx| {
+                let _ = actions.update(cx, |this, cx| {
+                    this.act(action, row, column, window, cx);
+                });
+            },
+        );
         let grid = cx.new(|cx| TableState::new(delegate, window, cx).cell_selectable(true));
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(tr("data.filter")));
+        let filters = cx.new(|_| FilterBar::default());
         let subscriptions = vec![
+            // The conditions are written into the box, where they can be adjusted.
+            cx.subscribe_in(
+                &filters,
+                window,
+                |this, filters, _: &Changed, window, cx| {
+                    let Some(source) = &this.source else { return };
+                    let condition = filters.read(cx).condition(&source.driver, cx);
+                    // Nothing built before or now: leave what was typed in the box.
+                    if condition.is_empty() && this.built_filter.is_empty() {
+                        return;
+                    }
+                    this.built_filter.clone_from(&condition);
+                    this.filter
+                        .update(cx, |f, cx| f.set_value(condition, window, cx));
+                    this.apply_filter(window, cx);
+                },
+            ),
             cx.subscribe_in(
                 &filter,
                 window,
@@ -66,7 +150,7 @@ impl DataView {
             ),
             cx.subscribe_in(&grid, window, |this, _, event: &TableEvent, window, cx| {
                 if let TableEvent::DoubleClickedCell(row, column) = *event {
-                    this.edit_cell(row, column, window, cx);
+                    this.edit_in_place(row, column, None, window, cx);
                 }
             }),
         ];
@@ -74,20 +158,27 @@ impl DataView {
             source: None,
             grid,
             filter,
+            filters,
+            built_filter: String::new(),
             applied_filter: String::new(),
             sort: None,
             page: 0,
             total: 0,
+            skip_update: false,
+            skip_delete: false,
             loading: false,
             error: None,
             generation: 0,
+            import_dialog: None,
+            form_subscription: None,
+            edit_subscription: None,
             _subscriptions: subscriptions,
         }
     }
 
     pub fn show(
         &mut self,
-        driver: Arc<MySqlDriver>,
+        driver: Connection,
         database: String,
         table: String,
         window: &mut Window,
@@ -103,12 +194,14 @@ impl DataView {
         self.page = 0;
         self.applied_filter.clear();
         self.filter.update(cx, |f, cx| f.set_value("", window, cx));
+        self.filters.update(cx, |f, cx| f.clear(cx));
+        self.built_filter.clear();
         self.clear(cx);
         self.load(window, cx);
     }
 
     /// Forgets the table if it belongs to `driver`.
-    pub fn close(&mut self, driver: &Arc<MySqlDriver>, cx: &mut Context<Self>) {
+    pub fn close(&mut self, driver: &Connection, cx: &mut Context<Self>) {
         if self
             .source
             .as_ref()
@@ -118,6 +211,13 @@ impl DataView {
             self.generation += 1;
             self.clear(cx);
         }
+    }
+
+    /// Reads the table again after its columns or keys have changed.
+    pub fn structure_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // The column sorted by may no longer exist.
+        self.sort = None;
+        self.load(window, cx);
     }
 
     fn clear(&mut self, cx: &mut Context<Self>) {
@@ -169,12 +269,31 @@ impl DataView {
                 match response {
                     Ok((columns, page)) => {
                         this.total = page.total;
+                        let syntax = this.source.as_ref().map(|s| s.driver.syntax());
+                        let quick = page
+                            .data
+                            .columns
+                            .iter()
+                            .map(|name| {
+                                let column = columns.iter().find(|c| c.name == *name);
+                                match (column, syntax) {
+                                    (Some(c), Some(syntax)) => quick_values(&c.column_type, syntax),
+                                    _ => Vec::new(),
+                                }
+                            })
+                            .collect();
+                        let names = columns.iter().map(|c| c.name.clone()).collect();
+                        this.filters.update(cx, |filters, cx| {
+                            filters.columns = names;
+                            cx.notify();
+                        });
                         if let Some(source) = &mut this.source {
                             source.columns = columns;
                         }
                         let sort = this.sort.clone();
                         this.grid.update(cx, |grid, cx| {
                             grid.delegate_mut().set(page.data, sort.as_ref());
+                            grid.delegate_mut().quick = quick;
                             grid.clear_selection(cx);
                             grid.refresh(cx);
                         });
@@ -278,10 +397,127 @@ impl DataView {
         });
     }
 
+    fn act(
+        &mut self,
+        action: CellAction,
+        row: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        match action {
+            CellAction::Edit => self.edit_cell(row, column, window, cx),
+            CellAction::Paste => {
+                let text = cx.read_from_clipboard().and_then(|item| item.text());
+                if let Some(text) = text {
+                    self.edit_in_place(row, column, Some(text), window, cx);
+                }
+            }
+            CellAction::Set(value) => {
+                let name = self.grid.read(cx).delegate().data.columns.get(column);
+                let name = name.cloned();
+                match (self.key_of(row, cx), name) {
+                    (Some(key), Some(column)) => {
+                        self.confirm(RowEdit::Update { key, column, value }, window, cx)
+                    }
+                    _ => window.push_notification(Notification::warning(tr("data.no_key")), cx),
+                }
+            }
+            CellAction::DeleteRow => match self.key_of(row, cx) {
+                Some(key) => self.confirm(RowEdit::Delete { key }, window, cx),
+                None => window.push_notification(Notification::warning(tr("data.no_key")), cx),
+            },
+        }
+    }
+
+    /// Puts an input in the cell, holding `text` or else its value. Enter saves,
+    /// Escape or leaving the input cancels.
+    pub(crate) fn edit_in_place(
+        &mut self,
+        row: usize,
+        column: usize,
+        text: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(key) = self.key_of(row, cx) else {
+            window.push_notification(Notification::warning(tr("data.no_key")), cx);
+            return;
+        };
+        let data = &self.grid.read(cx).delegate().data;
+        let (Some(name), Some(value)) = (
+            data.columns.get(column).cloned(),
+            data.rows.get(row).and_then(|r| r.get(column)),
+        ) else {
+            return;
+        };
+        let current = match value {
+            Value::Null => String::new(),
+            Value::Text(text) => text.to_string(),
+            Value::Binary(_) => {
+                window.push_notification(Notification::warning(tr("data.binary")), cx);
+                return;
+            }
+        };
+        let text = text.unwrap_or(current);
+        // A one-line input would lose the line breaks.
+        if text.contains('\n') {
+            self.edit_cell(row, column, window, cx);
+            return;
+        }
+        let input = cx.new(|cx| InputState::new(window, cx).default_value(text));
+        self.edit_subscription = Some(cx.subscribe_in(
+            &input,
+            window,
+            move |this, input, event: &InputEvent, window, cx| {
+                let submitted = match event {
+                    InputEvent::PressEnter { .. } => true,
+                    InputEvent::Blur => false,
+                    _ => return,
+                };
+                // Leaving the input after submitting changes nothing more.
+                let editing = this.grid.read(cx).delegate().editor.as_ref();
+                if editing.is_none_or(|e| e.input != *input) {
+                    return;
+                }
+                let value = CellValue::Value(Value::text(input.read(cx).value().to_string()));
+                this.grid.update(cx, |grid, cx| {
+                    grid.delegate_mut().editor = None;
+                    cx.notify();
+                });
+                if submitted {
+                    this.grid.focus_handle(cx).focus(window, cx);
+                    let edit = RowEdit::Update {
+                        key: key.clone(),
+                        column: name.clone(),
+                        value,
+                    };
+                    this.confirm(edit, window, cx);
+                }
+            },
+        ));
+        input.update(cx, |input, cx| input.focus(window, cx));
+        self.grid.update(cx, |grid, cx| {
+            grid.delegate_mut().editor = Some(CellEditor { row, column, input });
+            cx.notify();
+        });
+    }
+
+    /// Shows the statement and runs it once accepted.
     pub(crate) fn confirm(&mut self, edit: RowEdit, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = &self.source else { return };
         let driver = source.driver.clone();
         let (database, table) = (source.database.clone(), source.table.clone());
+        let deletes = matches!(edit, RowEdit::Delete { .. });
+        let skip = if deletes {
+            self.skip_delete
+        } else {
+            self.skip_update
+        };
+        if skip {
+            Self::apply((driver, database, table, edit), window, cx);
+            return;
+        }
         let preview: SharedString = match driver.preview_row_edit(&database, &table, &edit) {
             Ok(sql) => sql.into(),
             Err(error) => {
@@ -290,8 +526,18 @@ impl DataView {
             }
         };
         let view = cx.weak_entity();
+        let dont_ask = Rc::new(Cell::new(false));
 
         window.open_dialog(cx, move |dialog, _, cx| {
+            let checked = dont_ask.clone();
+            let checkbox = Checkbox::new("dont-ask")
+                .label(tr("edit.dont_ask"))
+                .checked(dont_ask.get())
+                .on_click(move |value, window, _| {
+                    checked.set(*value);
+                    window.refresh();
+                });
+            let dont_ask = dont_ask.clone();
             let (view, driver, database, table, edit) = (
                 view.clone(),
                 driver.clone(),
@@ -315,6 +561,8 @@ impl DataView {
                         h_flex()
                             .gap_2()
                             .justify_end()
+                            .child(checkbox)
+                            .child(div().flex_1())
                             .child(
                                 Button::new("cancel")
                                     .label(tr("edit.cancel"))
@@ -329,8 +577,14 @@ impl DataView {
                                         table.clone(),
                                         edit.clone(),
                                     );
-                                    let _ = view
-                                        .update(cx, |_, cx| DataView::apply(request, window, cx));
+                                    let _ = view.update(cx, |this, cx| {
+                                        if dont_ask.get() && deletes {
+                                            this.skip_delete = true;
+                                        } else if dont_ask.get() {
+                                            this.skip_update = true;
+                                        }
+                                        DataView::apply(request, window, cx)
+                                    });
                                 },
                             )),
                     ),
@@ -339,7 +593,7 @@ impl DataView {
     }
 
     pub(crate) fn apply(
-        (driver, database, table, edit): (Arc<MySqlDriver>, String, String, RowEdit),
+        (driver, database, table, edit): (Connection, String, String, RowEdit),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -355,18 +609,273 @@ impl DataView {
         .detach();
     }
 
-    fn turn_page(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
-        self.page = if forward {
-            self.page + 1
-        } else {
-            self.page.saturating_sub(1)
+    pub(crate) fn open_insert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(source) = &self.source else { return };
+        let columns = source.columns.clone();
+        if columns.is_empty() {
+            return;
+        }
+        let form = cx.new(|cx| RowForm::new(&columns, window, cx));
+        self.form_subscription = Some(cx.subscribe_in(&form, window, Self::insert));
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(tr("data.add_row"))
+                .w(px(640.))
+                .child(form.clone())
+        });
+    }
+
+    #[cfg(test)]
+    pub(crate) fn insert_form(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Entity<RowForm> {
+        let columns = self.source.as_ref().expect("a table").columns.clone();
+        let form = cx.new(|cx| RowForm::new(&columns, window, cx));
+        self.form_subscription = Some(cx.subscribe_in(&form, window, Self::insert));
+        form
+    }
+
+    fn insert(
+        &mut self,
+        form: &Entity<RowForm>,
+        row: &NewRow,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = &self.source else { return };
+        let driver = source.driver.clone();
+        let (database, table) = (source.database.clone(), source.table.clone());
+        let edit = RowEdit::Insert {
+            values: row.0.clone(),
         };
+        let form = form.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result =
+                backend::run(async move { driver.apply_row_edit(&database, &table, &edit).await })
+                    .await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(_) => {
+                    window.close_dialog(cx);
+                    this.load(window, cx);
+                }
+                // The dialog stays, so that nothing typed is lost.
+                Err(error) => form.update(cx, |form, cx| {
+                    form.message = Some(error.to_string().into());
+                    cx.notify();
+                }),
+            });
+        })
+        .detach();
+    }
+
+    /// Asks for a CSV file, then how to map its columns.
+    fn choose_import(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.source.is_none() {
+            return;
+        }
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.open_import(path, window, cx));
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_import(
+        &mut self,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |this, cx| {
+            let file =
+                backend::run(async move { transfer::parse_csv(&std::fs::read_to_string(path)?) })
+                    .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let file = match file {
+                    Ok(file) => file,
+                    Err(error) => return notify_error(window, cx, error),
+                };
+                let Some(source) = &this.source else { return };
+                let columns = source
+                    .columns
+                    .iter()
+                    .filter(|c| c.generated.is_none())
+                    .map(|c| c.name.clone())
+                    .collect();
+                let dialog = cx.new(|cx| ImportDialog::new(file, columns, window, cx));
+                this.form_subscription = Some(cx.subscribe_in(&dialog, window, Self::import));
+                this.import_dialog = Some(dialog.clone());
+                window.open_dialog(cx, move |frame, _, _| {
+                    frame
+                        .title(tr("import.title"))
+                        .w(px(640.))
+                        .child(dialog.clone())
+                });
+            });
+        })
+        .detach();
+    }
+
+    fn import(
+        &mut self,
+        dialog: &Entity<ImportDialog>,
+        import: &Import,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = &self.source else { return };
+        let driver = source.driver.clone();
+        let (database, table) = (source.database.clone(), source.table.clone());
+        let (columns, rows) = (import.columns.clone(), import.rows.clone());
+        let dialog = dialog.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend::run(async move {
+                driver.insert_rows(&database, &table, &columns, &rows).await
+            })
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(count) => {
+                    window.close_dialog(cx);
+                    this.import_dialog = None;
+                    let message = rust_i18n::t!("import.done", count = count).to_string();
+                    window.push_notification(Notification::success(message), cx);
+                    this.load(window, cx);
+                }
+                Err(error) => dialog.update(cx, |dialog, cx| {
+                    dialog.message = Some(error.to_string().into());
+                    cx.notify();
+                }),
+            });
+        })
+        .detach();
+    }
+
+    fn choose_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let button = |id: &'static str, label: &str, format: ExportFormat, all: bool| {
+                let view = view.clone();
+                Button::new(id)
+                    .label(tr(label))
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        let _ = view.update(cx, |this, cx| this.export(format, all, window, cx));
+                    })
+            };
+            dialog.title(tr("data.export")).w(px(420.)).child(
+                v_flex()
+                    .gap_2()
+                    .child(button(
+                        "csv-page",
+                        "data.export_csv_page",
+                        ExportFormat::Csv,
+                        false,
+                    ))
+                    .child(button(
+                        "csv-all",
+                        "data.export_csv_all",
+                        ExportFormat::Csv,
+                        true,
+                    ))
+                    .child(button(
+                        "sql-all",
+                        "data.export_sql",
+                        ExportFormat::Sql,
+                        true,
+                    )),
+            )
+        });
+    }
+
+    /// Asks where, then writes the shown page or every row matching the filter.
+    pub(crate) fn export(
+        &mut self,
+        format: ExportFormat,
+        all: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = &self.source else { return };
+        let extension = match format {
+            ExportFormat::Csv => "csv",
+            ExportFormat::Sql => "sql",
+        };
+        let name = format!("{}.{extension}", source.table);
+        let home = std::env::home_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&home, Some(&name));
+        let driver = source.driver.clone();
+        let query = TableQuery {
+            database: source.database.clone(),
+            table: source.table.clone(),
+            limit: 0,
+            offset: 0,
+            sort: self.sort.iter().cloned().collect(),
+            filter: self.applied_filter.clone(),
+        };
+        let page = (!all).then(|| self.grid.read(cx).delegate().data.clone());
+
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let result = backend::run(async move {
+                let mut out = BufWriter::new(File::create(&path)?);
+                match page {
+                    Some(page) => {
+                        let line = |values: &mut dyn Iterator<Item = String>| {
+                            values.collect::<Vec<_>>().join(",")
+                        };
+                        let mut header = page
+                            .columns
+                            .iter()
+                            .map(|c| transfer::csv_field(&Value::text(c.as_str())));
+                        writeln!(out, "{}", line(&mut header))?;
+                        for row in &page.rows {
+                            writeln!(out, "{}", line(&mut row.iter().map(transfer::csv_field)))?;
+                        }
+                        out.flush()?;
+                        Ok(page.rows.len() as u64)
+                    }
+                    None => transfer::export(&*driver, query, format, &mut out).await,
+                }
+            })
+            .await;
+            let _ = this.update_in(cx, |_, window, cx| match result {
+                Ok(count) => {
+                    let message = rust_i18n::t!("data.exported", count = count).to_string();
+                    window.push_notification(Notification::success(message), cx);
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn go_to_page(&mut self, page: u64, window: &mut Window, cx: &mut Context<Self>) {
+        self.page = page;
         self.load(window, cx);
+    }
+
+    pub(crate) fn last_page(&self) -> u64 {
+        self.total.saturating_sub(1) / PAGE_SIZE
     }
 }
 
 impl Render for DataView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.source.is_none() {
             return v_flex()
                 .size_full()
@@ -397,11 +906,23 @@ impl Render for DataView {
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.filter)))
                     .child(
+                        Button::new("add-row").label(tr("data.add_row")).on_click(
+                            cx.listener(|this, _, window, cx| this.open_insert(window, cx)),
+                        ),
+                    )
+                    .child(Button::new("import").label(tr("data.import")).on_click(
+                        cx.listener(|this, _, window, cx| this.choose_import(window, cx)),
+                    ))
+                    .child(Button::new("export").label(tr("data.export")).on_click(
+                        cx.listener(|this, _, window, cx| this.choose_export(window, cx)),
+                    ))
+                    .child(
                         Button::new("refresh")
                             .label(tr("data.refresh"))
                             .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
                     ),
             )
+            .child(div().px_2().pb_2().child(self.filters.clone()))
             .children(self.error.clone().map(|error| {
                 div()
                     .px_2()
@@ -413,7 +934,7 @@ impl Render for DataView {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .child(DataTable::new(&self.grid).stripe(true)),
+                    .child(striped_table(&self.grid, window, cx)),
             )
             .child(
                 h_flex()
@@ -422,22 +943,36 @@ impl Render for DataView {
                     .justify_end()
                     .child(div().text_sm().child(status))
                     .child(
+                        Button::new("first")
+                            .label("«")
+                            .disabled(self.loading || self.page == 0)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.go_to_page(0, window, cx)),
+                            ),
+                    )
+                    .child(
                         Button::new("previous")
                             .label(tr("data.previous"))
                             .disabled(self.loading || self.page == 0)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| {
-                                    this.turn_page(false, window, cx)
-                                }),
-                            ),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.go_to_page(this.page.saturating_sub(1), window, cx)
+                            })),
                     )
                     .child(
                         Button::new("next")
                             .label(tr("data.next"))
                             .disabled(self.loading || to >= self.total)
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.turn_page(true, window, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.go_to_page(this.page + 1, window, cx)
+                            })),
+                    )
+                    .child(
+                        Button::new("last")
+                            .label("»")
+                            .disabled(self.loading || to >= self.total)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.go_to_page(this.last_page(), window, cx)
+                            })),
                     ),
             )
     }

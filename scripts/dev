@@ -4,7 +4,9 @@
   check                      fmt, clippy and i18n
   test [filter]              tests, with a throwaway MariaDB
   db start|stop|seed|sql Q   that MariaDB
-  run [-t SECS] [--real]     the app, on throwaway data unless --real
+  pg start|stop|seed|sql Q   a throwaway PostgreSQL (fetched by setup)
+  run [-t SECS] [--real]     the app, with sample connections unless --real
+  package [rpm|deb]          release build and package, into .dev/dist
   api CRATE [REGEX]          search a dependency (no REGEX: list files)
   api CRATE -i NAME          signatures of a type, trait or fn
   api CRATE -s FILE:A[-B]    lines of a file, without comments
@@ -12,7 +14,7 @@
   crate NAME...              latest versions on crates.io
   doctor | setup             check / install what is needed
 """
-import json, os, re, shutil, subprocess, sys, time, urllib.request
+import json, os, re, shutil, sqlite3, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,6 +22,8 @@ DEV = ROOT / ".dev"
 LOG = DEV / "last.log"
 DB = DEV / "mariadb"
 PORT = os.environ.get("ARUMU_DB_PORT", "33917")
+PG = DEV / "postgres"
+PG_PORT = os.environ.get("ARUMU_PG_PORT", "54917")
 LANGS = ("en", "es", "ca", "fr")
 ALIASES = {"gpui": "gpui-pre", "gpui-platform": "gpui-pre-platform"}
 DEV_LIBS = ("xkbcommon", "xkbcommon-x11", "xcb", "fontconfig")
@@ -89,7 +93,8 @@ def i18n():
     space = "|".join(sorted({k.split(".")[0] for k in defined}))
     used = set()
     for source in (app / "src").rglob("*.rs"):
-        used.update(re.findall(rf'"((?:{space})\.[a-z_]+)"', source.read_text()))
+        keys = re.findall(rf'"((?:{space})\.[a-z_]+)"', source.read_text())
+        used.update(k for k in keys if not k.endswith(".json"))
     out = [f"i18n: {k} lacks {l}" for k, v in defined.items() for l in LANGS
            if not re.search(rf"(^|[ ,]){l}:", v)]
     out += [f"i18n: {k} is used but not defined" for k in sorted(used - set(defined))]
@@ -114,6 +119,8 @@ def test(args):
     with_db = shutil.which("mariadbd") is not None and db_start() == 0
     if with_db:
         env["ARUMU_TEST_MYSQL"] = f"127.0.0.1:{PORT}:arumu:arumu"
+    if pg_path("pg_ctl") and pg_start() == 0:
+        env["ARUMU_TEST_PG"] = f"127.0.0.1:{PG_PORT}:arumu:arumu"
     ok, problems, out = cargo(["test", "--no-fail-fast", *args], env)
     totals = [sum(map(int, n)) for n in zip(*re.findall(
         r"test result: \w+\. (\d+) passed; (\d+) failed", "\n".join(out)))] or [0, 0]
@@ -167,6 +174,13 @@ def db_start():
     return 1
 
 
+def db_seed():
+    client("DROP DATABASE IF EXISTS arumu_test; DROP DATABASE IF EXISTS arumu_analytics")
+    done = client(input=(ROOT / "docker/mysql/init.sql").read_text())
+    print(done.stderr.strip() or "db: seeded arumu_test, arumu_analytics")
+    return done.returncode
+
+
 def db(args):
     action = args[0] if args else "start"
     if action == "stop":
@@ -177,10 +191,7 @@ def db(args):
     if db_start():
         return 1
     if action == "seed":
-        client("DROP DATABASE IF EXISTS arumu_test; DROP DATABASE IF EXISTS arumu_analytics")
-        done = client(input=(ROOT / "docker/mysql/init.sql").read_text())
-        print(done.stderr.strip() or "db: seeded arumu_test, arumu_analytics")
-        return done.returncode
+        return db_seed()
     if action == "sql":
         done = client(" ".join(args[1:]))
         lines = (done.stdout + done.stderr).rstrip().splitlines()
@@ -192,17 +203,157 @@ def db(args):
     return 0
 
 
+def pg_env():
+    return dict(os.environ, LD_LIBRARY_PATH=str(PG / "root/usr/lib64"), PGPASSWORD="arumu")
+
+
+def pg_path(name):
+    """The unpacked server if there is one, or else the system's."""
+    local = PG / "root/usr/bin" / name
+    return str(local) if local.exists() else shutil.which(name)
+
+
+def pg_tool(name, *args, **kwargs):
+    return admin(pg_path(name), *args, env=pg_env(), **kwargs)
+
+
+def pg_up():
+    return pg_tool("pg_ctl", "-D", str(PG / "data"), "status").returncode == 0
+
+
+def pg_start():
+    if not pg_path("pg_ctl"):
+        print("pg: not installed, run scripts/dev setup")
+        return 1
+    PG.mkdir(parents=True, exist_ok=True)
+    if pg_up():
+        return 0
+    if not (PG / "data").exists():
+        secret = PG / "password"
+        secret.write_text("arumu\n")
+        made = pg_tool("initdb", "-D", str(PG / "data"), "-U", "arumu", f"--pwfile={secret}",
+                       "--auth-local=trust", "--auth-host=scram-sha-256", "-E", "UTF8")
+        if made.returncode:
+            print(made.stderr[-600:])
+            return 1
+    options = f"-p {PG_PORT} -h 127.0.0.1 -k {PG}"
+    # Its output must not be captured: the server would keep the pipe open.
+    started = subprocess.run(
+        [pg_path("pg_ctl"), "-D", str(PG / "data"), "-o", options, "-l", str(PG / "log"), "-w", "start"],
+        env=pg_env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if started.returncode:
+        print(f"pg: did not start, see {PG.relative_to(ROOT)}/log")
+    return started.returncode
+
+
+def pg_client(*args, database="postgres"):
+    return pg_tool("psql", "-h", str(PG), "-p", PG_PORT, "-U", "arumu", "-d", database, *args)
+
+
+def pg_seed():
+    names = ("arumu_test", "arumu_analytics")
+    for name in names:
+        pg_client("-c", f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+    done = pg_client("-c", "CREATE DATABASE arumu_test")
+    if not done.returncode:
+        done = pg_client("-q", "-v", "ON_ERROR_STOP=1", "-f", str(ROOT / "docker/postgres/init.sql"),
+                         database="arumu_test")
+    if done.returncode:
+        print(done.stderr.strip()[-600:])
+        # Half a sample would not be seeded again.
+        for name in names:
+            pg_client("-c", f"DROP DATABASE IF EXISTS {name} WITH (FORCE)")
+    else:
+        print("pg: seeded arumu_test, arumu_analytics")
+    return done.returncode
+
+
+def pg(args):
+    action = args[0] if args else "start"
+    if action == "stop":
+        if (PG / "data").exists() and pg_up():
+            pg_tool("pg_ctl", "-D", str(PG / "data"), "-m", "fast", "stop")
+        print("pg: stopped")
+        return 0
+    if pg_start():
+        return 1
+    if action == "seed":
+        return pg_seed()
+    if action == "sql":
+        done = pg_client("-c", " ".join(args[1:]))
+        print("\n".join(l[:200] for l in (done.stdout + done.stderr).rstrip().splitlines()[:40]))
+        return done.returncode
+    print(f"pg: up on 127.0.0.1:{PG_PORT} user arumu / arumu")
+    return 0
+
+
+def pg_fetch():
+    """Unpacks the distribution's PostgreSQL under .dev, without installing it."""
+    if pg_path("pg_ctl"):
+        return 0
+    if not shutil.which("dnf") or not shutil.which("rpm2cpio"):
+        print("setup: PostgreSQL tests need the server; only dnf systems are automated")
+        return 0
+    packages, root = PG / "rpm", PG / "root"
+    packages.mkdir(parents=True, exist_ok=True)
+    root.mkdir(exist_ok=True)
+    arch = os.uname().machine
+    done = admin("dnf", "download", f"--arch={arch}", "postgresql-server", "postgresql",
+                 "postgresql-private-libs", cwd=packages)
+    if done.returncode:
+        print(done.stderr[-600:])
+        return 1
+    for package in packages.glob(f"*.{arch}.rpm"):
+        if admin("rpm", "-K", str(package)).returncode:
+            sys.exit(f"setup: bad signature on {package.name}")
+        archive = subprocess.run(["rpm2cpio", str(package)], capture_output=True, check=True).stdout
+        subprocess.run(["cpio", "-idm", "--quiet"], input=archive, cwd=root, check=True)
+    print("setup: PostgreSQL ready")
+    return 0
+
+
+def examples(data):
+    """Starts and fills what is missing, and returns a connection to each sample."""
+    found = []
+    server = {"host": "127.0.0.1", "user": "arumu", "password": "arumu"}
+    if shutil.which("mariadbd") and db_start() == 0:
+        if "arumu_test" not in client("SHOW DATABASES").stdout:
+            db_seed()
+        found.append({"name": "dev", "type": "mysql", "config": {**server, "port": int(PORT)}})
+    if pg_path("pg_ctl") and pg_start() == 0:
+        exists = pg_client("-tAc", "SELECT 1 FROM pg_database WHERE datname = 'arumu_test'")
+        if exists.stdout.strip() == "1" or pg_seed() == 0:
+            config = {**server, "port": int(PG_PORT), "database": "arumu_test"}
+            found.append({"name": "dev-postgres", "type": "postgres", "config": config})
+    else:
+        print("run: no PostgreSQL sample, see scripts/dev setup")
+    sample = data / "sample.sqlite"
+    if not sample.exists():
+        # Renamed once complete, so that a failure is retried.
+        partial = data / "sample.partial"
+        partial.unlink(missing_ok=True)
+        connection = sqlite3.connect(partial)
+        connection.executescript((ROOT / "docker/sqlite/seed.sql").read_text())
+        connection.commit()
+        connection.close()
+        partial.rename(sample)
+    found.append({"name": "dev-sqlite", "type": "sqlite", "config": {"filePath": str(sample)}})
+    return found
+
+
 def run(args):
     env = environment()
     seconds = int(args[args.index("-t") + 1]) if "-t" in args else None
     if "--real" not in args:
         data = DEV / "appdata"
         data.mkdir(parents=True, exist_ok=True)
-        if not (data / "connections.json").exists() and db([ "seed" ]) == 0:
-            config = {"host": "127.0.0.1", "port": int(PORT), "user": "arumu", "password": "arumu"}
-            (data / "connections.json").write_text(json.dumps([{"name": "dev", "type": "mysql", "config": config}]))
-        else:
-            db_start()
+        # Connections added or edited in the app are kept.
+        file = data / "connections.json"
+        saved = json.loads(file.read_text()) if file.exists() else []
+        names = {c["name"] for c in saved}
+        added = [c for c in examples(data) if c["name"] not in names]
+        if added:
+            file.write_text(json.dumps(saved + added, indent=2))
         env["ARUMU_DIR"] = str(data)
     ok, problems, _out = cargo(["build", "-p", "arumu"], env)
     if not ok:
@@ -222,6 +373,20 @@ def run(args):
     tail = "\n".join(LOG.read_text().strip().splitlines()[-10:])
     print(f"run: alive after {seconds}s" if code is None else f"run: exited with {code}", tail, sep="\n")
     return 0 if code is None else 1
+
+
+def package(args):
+    """Release build and the package of this distribution, or the format asked for."""
+    kind = args[0] if args else "rpm" if shutil.which("rpmbuild") else "deb"
+    env = environment()
+    ok, problems, _out = cargo(["build", "--release", "-p", "arumu"], env)
+    if not ok:
+        report(problems)
+        return 1
+    binary = Path(env.get("CARGO_TARGET_DIR", ROOT / "target")) / "release/arumu"
+    done = admin(str(ROOT / "packaging/package.py"), kind, str(binary), str(DEV / "dist"))
+    print((done.stdout + done.stderr).strip().replace(f"{ROOT}/", ""))
+    return done.returncode
 
 
 def crate_dir(name, env):
@@ -374,6 +539,8 @@ def doctor(_):
 
 def setup(_):
     env = environment()
+    if pg_fetch():
+        return 1
     if shutil.which("cargo", path=env["PATH"]):
         print("setup: cargo already available")
         return 0
@@ -394,7 +561,7 @@ def setup(_):
 
 
 if __name__ == "__main__":
-    commands = {f.__name__: f for f in (check, test, db, run, api, outline, crate, doctor, setup)}
+    commands = {f.__name__: f for f in (check, test, db, pg, run, package, api, outline, crate, doctor, setup)}
     name, *arguments = sys.argv[1:] or ["help"]
     if name not in commands:
         sys.exit(__doc__.strip())

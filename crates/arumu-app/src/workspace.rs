@@ -1,166 +1,327 @@
-//! The main window: connection tree on the left, data or query on the right.
+//! The main window: connection tree on the left, the selected view on the right.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use arumu_core::Driver as _;
-use arumu_core::mysql::MySqlDriver;
-use arumu_core::storage::{SavedConnection, Storage};
+use arumu_core::Connection;
+use arumu_core::storage::{SavedConnection, SessionState, Settings, Storage};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Task, Window, div, px, uniform_list,
+    ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
+    UniformListScrollHandle, Window, div, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::{InputEvent, InputState};
 use gpui_component::notification::Notification;
+use gpui_component::resizable::ResizableState;
 use gpui_component::{
-    ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex,
+    ActiveTheme as _, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex,
 };
 
+use crate::completion::Schema;
 use crate::connection_form::{ConnectionForm, Submitted};
 use crate::data_view::DataView;
-use crate::history_panel::HistoryPanel;
+use crate::history_panel::{HistoryPanel, Picked};
+use crate::panels::{LogPanel, SaveRequested, SnippetsPanel};
 use crate::query_tabs::QueryTab;
 use crate::query_view::Target;
+use crate::server_view::{ProcessesView, VariablesView};
+use crate::settings::{self, Saved, SettingsDialog};
+use crate::sidebar::{Node, NodeKey};
+use crate::structure_view::{Changed, StructureView};
+use crate::ui::notify_error;
 use crate::{CloseTab, NewTab, backend, tr};
 
+const ENGINES: [&str; 4] = ["mysql", "mariadb", "postgres", "sqlite"];
+const SIDEBAR_WIDTH: f32 = 260.;
+const EDITOR_HEIGHT: f32 = 280.;
+
 pub(crate) struct Session {
-    pub(crate) driver: Arc<MySqlDriver>,
-    databases: Vec<String>,
-    /// Loaded on first expansion.
-    pub(crate) tables: HashMap<String, Vec<SharedString>>,
-    expanded: HashSet<String>,
+    pub(crate) driver: Connection,
+    pub(crate) databases: Vec<String>,
+    /// Name and size on disk, loaded when a database is expanded.
+    pub(crate) tables: HashMap<String, Vec<(SharedString, u64)>>,
+    pub(crate) expanded: HashSet<String>,
 }
 
-/// One visible line of the tree.
-#[derive(Clone)]
-enum Node {
-    Connection {
-        name: String,
-        connected: bool,
-    },
-    Database {
-        connection: String,
-        name: String,
-        expanded: bool,
-    },
-    Table {
-        connection: String,
-        database: String,
-        name: SharedString,
-    },
+/// What fills the main area.
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) enum View {
+    Data,
+    Structure,
+    Processes,
+    Variables,
+    /// A query tab, by id.
+    Query(String),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Panel {
+    History,
+    Snippets,
+    Log,
 }
 
 pub struct Workspace {
     pub(crate) storage: Storage,
-    saved: Vec<SavedConnection>,
+    pub(crate) settings: Settings,
+    pub(crate) saved: Vec<SavedConnection>,
     pub(crate) sessions: HashMap<String, Session>,
-    connecting: HashSet<String>,
-    nodes: Vec<Node>,
-    selected: Option<(String, String, SharedString)>,
+    pub(crate) connecting: HashSet<String>,
+    /// Databases to expand once a connection being restored is up.
+    restoring: HashMap<String, Vec<String>>,
+    /// The connection that was selected when the application closed.
+    preferred: Option<String>,
+    pub(crate) nodes: Vec<Node>,
+    pub(crate) db_filter: Entity<InputState>,
+    pub(crate) table_filter: Entity<InputState>,
+    /// Connection, database and table picked in the tree.
+    pub(crate) selected: Option<(String, String, SharedString)>,
+    pub(crate) view: View,
     pub(crate) data: Entity<DataView>,
+    pub(crate) structure: Entity<StructureView>,
+    pub(crate) processes: Entity<ProcessesView>,
+    pub(crate) variables: Entity<VariablesView>,
     pub(crate) tabs: Vec<QueryTab>,
-    /// The query tab in view, or `None` for the table data.
-    pub(crate) active: Option<String>,
     pub(crate) target: Option<Target>,
+    /// Table and column names of the target database, for completion.
+    pub(crate) schema: Schema,
     pub(crate) history: Entity<HistoryPanel>,
-    pub(crate) show_history: bool,
+    pub(crate) snippets: Entity<SnippetsPanel>,
+    log: Entity<LogPanel>,
+    pub(crate) panel: Option<Panel>,
+    layout: Entity<ResizableState>,
+    /// The tree line the arrow keys move from.
+    pub(crate) cursor: Option<NodeKey>,
+    pub(crate) tree_focus: FocusHandle,
+    pub(crate) tree_scroll: UniformListScrollHandle,
+    sidebar_width: f32,
+    pub(crate) editor_split: Entity<ResizableState>,
+    pub(crate) editor_height: f32,
     pub(crate) focus: FocusHandle,
     pub(crate) pending_save: Option<Task<()>>,
     pub(crate) rename_subscription: Option<Subscription>,
-    pub(crate) subscriptions: Vec<Subscription>,
+    subscriptions: Vec<Subscription>,
     pub(crate) error: Option<SharedString>,
+    /// The connection form last opened.
+    pub(crate) form: Option<Entity<ConnectionForm>>,
     form_subscription: Option<Subscription>,
+    settings_subscription: Option<Subscription>,
 }
 
 impl Workspace {
     pub fn new(storage: Storage, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let data = cx.new(|cx| DataView::new(window, cx));
-        let history = cx.new(|cx| HistoryPanel::new(storage.clone(), window, cx));
-        let (saved, error) = match storage.connections() {
-            Ok(saved) => (saved, None),
-            Err(error) => (
-                Vec::new(),
-                Some(format!("connections.json: {error}").into()),
-            ),
+        let mut error = None;
+        let mut report = |file: &str, e: arumu_core::Error| {
+            error = Some(SharedString::from(format!("{file}: {e}")));
         };
+        let saved = storage.connections().unwrap_or_else(|e| {
+            report("connections.json", e);
+            Vec::new()
+        });
+        let settings = storage.settings().unwrap_or_else(|e| {
+            report("settings.json", e);
+            Settings::default()
+        });
+        let session = storage.session().unwrap_or_else(|e| {
+            report("state.json", e);
+            SessionState::default()
+        });
+
+        let mut filter = |value: &str, placeholder: &str, cx: &mut Context<Self>| {
+            let (value, placeholder) = (value.to_owned(), tr(placeholder));
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .placeholder(placeholder)
+                    .default_value(value)
+            })
+        };
+        let db_filter = filter(&session.db_filter, "sidebar.search_db", cx);
+        let table_filter = filter(&session.table_filter, "sidebar.search_table", cx);
+
+        let data = cx.new(|cx| DataView::new(window, cx));
+        let structure = cx.new(|_| StructureView::new());
+        let processes = cx.new(|cx| ProcessesView::new(window, cx));
+        let variables = cx.new(|cx| VariablesView::new(window, cx));
+        let history = cx.new(|cx| HistoryPanel::new(storage.clone(), window, cx));
+        let snippets = cx.new(|_| SnippetsPanel::new(storage.clone()));
+        let log = cx.new(|_| LogPanel::new());
+        let layout = cx.new(|_| ResizableState::default());
+        let editor_split = cx.new(|_| ResizableState::default());
+
+        let mut subscriptions = vec![
+            cx.subscribe_in(&history, window, |this, _, picked: &Picked, window, cx| {
+                this.insert_query(&picked.0, window, cx)
+            }),
+            cx.subscribe_in(&snippets, window, |this, _, picked: &Picked, window, cx| {
+                this.insert_query(&picked.0, window, cx)
+            }),
+            cx.subscribe_in(
+                &snippets,
+                window,
+                |this, snippets, _: &SaveRequested, window, cx| {
+                    let Some(view) = this.active_view() else {
+                        return;
+                    };
+                    let sql = view.read(cx).sql(cx);
+                    snippets.update(cx, |panel, cx| panel.ask_name(sql, window, cx));
+                },
+            ),
+            cx.subscribe_in(&structure, window, |this, _, _: &Changed, window, cx| {
+                this.data
+                    .update(cx, |data, cx| data.structure_changed(window, cx));
+                this.load_schema(window, cx);
+            }),
+        ];
+        for input in [&db_filter, &table_filter] {
+            subscriptions.push(cx.subscribe(input, |this, _, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    this.rebuild(cx);
+                    this.schedule_save(cx);
+                }
+            }));
+        }
+
         let mut this = Workspace {
             storage,
+            settings,
             saved,
             sessions: HashMap::new(),
             connecting: HashSet::new(),
+            restoring: HashMap::new(),
+            preferred: session.selected_server_name.clone(),
             nodes: Vec::new(),
+            db_filter,
+            table_filter,
             selected: None,
+            cursor: None,
+            tree_focus: cx.focus_handle(),
+            tree_scroll: UniformListScrollHandle::new(),
+            view: View::Data,
             data,
+            structure,
+            processes,
+            variables,
             tabs: Vec::new(),
-            active: None,
             target: None,
+            schema: Schema::default(),
             history,
-            show_history: false,
+            snippets,
+            log,
+            panel: None,
+            layout,
+            sidebar_width: session.sidebar_width.unwrap_or(SIDEBAR_WIDTH),
+            editor_split,
+            editor_height: session.query_editor_height.unwrap_or(EDITOR_HEIGHT),
             focus: cx.focus_handle(),
             pending_save: None,
             rename_subscription: None,
-            subscriptions: Vec::new(),
+            subscriptions,
             error,
+            form: None,
             form_subscription: None,
+            settings_subscription: None,
         };
         this.rebuild(cx);
         this.restore_tabs(window, cx);
+        this.restore_connections(&session, window, cx);
         this.focus_active(window, cx);
         // Flush what the delayed save has not written yet.
         let view = cx.weak_entity();
         window.on_window_should_close(cx, move |_, cx| {
-            let _ = view.update(cx, |this, cx| this.save_tabs(cx));
+            let _ = view.update(cx, |this, cx| this.save_state(cx));
             true
         });
         let on_quit = cx.on_app_quit(|this, cx| {
-            this.save_tabs(cx);
+            this.save_state(cx);
             async {}
         });
         this.subscriptions.push(on_quit);
         this
     }
 
-    fn rebuild(&mut self, cx: &mut Context<Self>) {
-        let mut nodes = Vec::new();
-        for connection in &self.saved {
-            let name = connection.name.clone();
-            let session = self.sessions.get(&name);
-            nodes.push(Node::Connection {
-                name: name.clone(),
-                connected: session.is_some(),
-            });
-            let Some(session) = session else { continue };
-            for database in &session.databases {
-                let expanded = session.expanded.contains(database);
-                nodes.push(Node::Database {
-                    connection: name.clone(),
-                    name: database.clone(),
-                    expanded,
-                });
-                if let Some(tables) = session.tables.get(database).filter(|_| expanded) {
-                    nodes.extend(tables.iter().map(|table| Node::Table {
-                        connection: name.clone(),
-                        database: database.clone(),
-                        name: table.clone(),
-                    }));
-                }
+    fn restore_connections(
+        &mut self,
+        session: &SessionState,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for name in &session.active_server_names {
+            if self.connection(name).is_none() {
+                continue;
             }
+            let prefix = format!("{name}:");
+            let expanded = session
+                .expanded_database_ids
+                .iter()
+                .filter_map(|id| id.strip_prefix(&prefix).map(str::to_owned))
+                .collect();
+            self.restoring.insert(name.clone(), expanded);
+            self.connect(name.clone(), false, window, cx);
         }
-        self.nodes = nodes;
-        cx.notify();
     }
 
-    fn connection(&self, name: &str) -> Option<&SavedConnection> {
+    /// What to restore at the next start, including connections still coming up.
+    pub(crate) fn session_state(&self, cx: &gpui::App) -> SessionState {
+        let mut active: Vec<String> = self
+            .sessions
+            .keys()
+            .chain(self.restoring.keys())
+            .cloned()
+            .collect();
+        active.sort();
+        active.dedup();
+        let open = self.sessions.iter().flat_map(|(name, session)| {
+            session
+                .expanded
+                .iter()
+                .map(move |database| format!("{name}:{database}"))
+        });
+        let pending = self.restoring.iter().flat_map(|(name, databases)| {
+            databases
+                .iter()
+                .map(move |database| format!("{name}:{database}"))
+        });
+        let mut expanded: Vec<String> = open.chain(pending).collect();
+        expanded.sort();
+        let measured = |state: &Entity<ResizableState>, or: f32| {
+            state
+                .read(cx)
+                .sizes()
+                .first()
+                .map_or(or, |size| size.as_f32())
+        };
+        SessionState {
+            active_server_names: active,
+            selected_server_name: self.target.as_ref().map(|t| t.connection.clone()),
+            expanded_database_ids: expanded,
+            db_filter: self.db_filter.read(cx).value().to_string(),
+            table_filter: self.table_filter.read(cx).value().to_string(),
+            sidebar_width: Some(measured(&self.layout, self.sidebar_width)),
+            query_editor_height: Some(measured(&self.editor_split, self.editor_height)),
+        }
+    }
+
+    pub(crate) fn connection(&self, name: &str) -> Option<&SavedConnection> {
         self.saved.iter().find(|c| c.name == name)
     }
 
-    pub(crate) fn connect(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// Unless `interactive`, a missing or wrong password is not asked for.
+    pub(crate) fn connect(
+        &mut self,
+        name: String,
+        interactive: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(connection) = self.connection(&name).cloned() else {
             return;
         };
-        if connection.engine != "mysql" {
-            window.push_notification(Notification::warning(tr("conn.unsupported")), cx);
+        // SQL Server and Oracle connections may exist in the file.
+        if !ENGINES.contains(&connection.engine.as_str()) {
+            self.restoring.remove(&name);
+            if interactive {
+                window.push_notification(Notification::warning(tr("conn.unsupported")), cx);
+            }
             return;
         }
         if !self.connecting.insert(name.clone()) {
@@ -170,12 +331,18 @@ impl Workspace {
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
-            let stored = backend::password(name.clone()).await;
+            let file = connection.engine == "sqlite";
+            let stored = if file {
+                None
+            } else {
+                backend::password(name.clone()).await
+            };
             let password = stored
                 .clone()
                 .or_else(|| connection.plaintext_password().map(str::to_owned));
             // An Electron-encrypted password exists but cannot be read here.
-            if password.is_none()
+            if !file
+                && password.is_none()
                 && connection
                     .config
                     .password
@@ -184,16 +351,21 @@ impl Workspace {
             {
                 let _ = this.update_in(cx, |this, window, cx| {
                     this.connecting.remove(&name);
-                    let message = tr("conn.reenter_password");
-                    this.open_form(Some(connection), Some(message), window, cx);
+                    this.restoring.remove(&name);
+                    if interactive {
+                        let message = tr("conn.reenter_password");
+                        this.open_form(Some(connection), Some(message), window, cx);
+                    }
+                    cx.notify();
                 });
                 return;
             }
             let config = connection.connection_config(password.unwrap_or_default());
+            let engine = connection.engine.clone();
             let response = backend::run(async move {
-                let driver = MySqlDriver::connect(config).await?;
+                let driver = arumu_core::connect(&engine, config).await?;
                 let databases = driver.databases().await?;
-                Ok((Arc::new(driver), databases))
+                Ok((driver, databases))
             })
             .await;
 
@@ -202,30 +374,39 @@ impl Workspace {
                 if !this.connecting.remove(&name) {
                     return;
                 }
+                let expand = this.restoring.remove(&name).unwrap_or_default();
                 match response {
                     Ok((driver, mut databases)) => {
                         databases.retain(|db| !connection.is_hidden(db));
-                        this.set_target(
-                            Some(Target {
-                                driver: driver.clone(),
-                                connection: name.clone(),
-                                database: connection.config.database.clone(),
-                            }),
-                            cx,
-                        );
+                        let preferred = this.preferred.as_ref() == Some(&name);
+                        // With a single database there is nothing to choose.
+                        let only = (databases.len() == 1).then(|| databases[0].clone());
                         this.sessions.insert(
-                            name,
+                            name.clone(),
                             Session {
-                                driver,
+                                driver: driver.clone(),
                                 databases,
                                 tables: HashMap::new(),
                                 expanded: HashSet::new(),
                             },
                         );
+                        if interactive || preferred || this.target.is_none() {
+                            let target = Target {
+                                driver,
+                                connection: name.clone(),
+                                database: connection.config.database.clone().or(only),
+                            };
+                            this.set_target(Some(target), window, cx);
+                        }
+                        for database in expand {
+                            this.expand_database(name.clone(), database, window, cx);
+                        }
                         this.rebuild(cx);
+                        this.refresh_view(window, cx);
+                        this.schedule_save(cx);
                     }
-                    // 1045: access denied, so offer to correct the password.
-                    Err(error @ arumu_core::Error::Server { code: 1045, .. }) => {
+                    // Offer to correct the password.
+                    Err(error) if error.is_auth() && interactive => {
                         let message = error.to_string().into();
                         this.open_form(Some(connection), Some(message), window, cx);
                     }
@@ -239,15 +420,23 @@ impl Workspace {
 
     pub(crate) fn disconnect(&mut self, name: &str, cx: &mut Context<Self>) {
         self.connecting.remove(name);
+        self.restoring.remove(name);
         if let Some(session) = self.sessions.remove(name) {
             self.data
                 .update(cx, |data, cx| data.close(&session.driver, cx));
+            self.structure
+                .update(cx, |view, cx| view.close(&session.driver, cx));
             if self
                 .target
                 .as_ref()
                 .is_some_and(|t| Arc::ptr_eq(&t.driver, &session.driver))
             {
-                self.set_target(None, cx);
+                self.target = None;
+                self.schema.borrow_mut().clear();
+                for tab in &self.tabs {
+                    tab.view.update(cx, |view, cx| view.set_target(None, cx));
+                }
+                self.processes.update(cx, |view, cx| view.hide(cx));
             }
             let driver = session.driver;
             cx.background_spawn(backend::run(async move {
@@ -260,6 +449,7 @@ impl Workspace {
             self.selected = None;
         }
         self.rebuild(cx);
+        self.schedule_save(cx);
     }
 
     pub(crate) fn toggle_database(
@@ -274,22 +464,36 @@ impl Workspace {
         };
         let driver = session.driver.clone();
         let was_expanded = session.expanded.remove(&database);
-        if !was_expanded {
-            session.expanded.insert(database.clone());
-        }
         let target = Target {
-            driver: driver.clone(),
+            driver,
             connection: connection.clone(),
             database: Some(database.clone()),
         };
-        self.set_target(Some(target), cx);
-        if was_expanded {
-            self.rebuild(cx);
-            return;
+        self.set_target(Some(target), window, cx);
+        if !was_expanded {
+            self.expand_database(connection, database, window, cx);
         }
         self.rebuild(cx);
+        self.schedule_save(cx);
+    }
 
-        // Reloaded on each expansion, so it follows changes made elsewhere.
+    /// Opens a database in the tree. Its tables are read again every time, so
+    /// that changes made elsewhere show up.
+    fn expand_database(
+        &mut self,
+        connection: String,
+        database: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get_mut(&connection) else {
+            return;
+        };
+        if !session.databases.contains(&database) {
+            return;
+        }
+        session.expanded.insert(database.clone());
+        let driver = session.driver.clone();
         cx.spawn_in(window, async move |this, cx| {
             let wanted = database.clone();
             let response = backend::run(async move { driver.tables(&wanted).await }).await;
@@ -297,7 +501,10 @@ impl Workspace {
                 match response {
                     Ok(tables) => {
                         if let Some(session) = this.sessions.get_mut(&connection) {
-                            let names = tables.into_iter().map(|t| t.name.into()).collect();
+                            let names = tables
+                                .into_iter()
+                                .map(|t| (t.name.into(), t.size_bytes))
+                                .collect();
                             session.tables.insert(database, names);
                         }
                     }
@@ -307,6 +514,37 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Reads databases and the open table lists again.
+    pub(crate) fn refresh_tree(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (name, session) in &self.sessions {
+            let (name, driver) = (name.clone(), session.driver.clone());
+            cx.spawn_in(window, async move |this, cx| {
+                let response = backend::run(async move { driver.databases().await }).await;
+                let _ = this.update_in(cx, |this, window, cx| {
+                    let hidden = this.connection(&name).cloned();
+                    let Some(session) = this.sessions.get_mut(&name) else {
+                        return;
+                    };
+                    match response {
+                        Ok(mut databases) => {
+                            databases
+                                .retain(|db| !hidden.as_ref().is_some_and(|c| c.is_hidden(db)));
+                            session.databases = databases;
+                            let expanded: Vec<String> = session.expanded.iter().cloned().collect();
+                            for database in expanded {
+                                this.expand_database(name.clone(), database, window, cx);
+                            }
+                        }
+                        Err(error) => this.error = Some(error.to_string().into()),
+                    }
+                    this.rebuild(cx);
+                });
+            })
+            .detach();
+        }
+        self.load_schema(window, cx);
     }
 
     pub(crate) fn open_table(
@@ -327,24 +565,165 @@ impl Workspace {
                 connection: connection.clone(),
                 database: Some(database.clone()),
             }),
+            window,
             cx,
         );
         self.data.update(cx, |data, cx| {
             data.show(driver, database.clone(), table.to_string(), window, cx)
         });
         self.selected = Some((connection, database, table));
-        self.activate(None, window, cx);
+        let view = if self.view == View::Structure {
+            View::Structure
+        } else {
+            View::Data
+        };
+        self.activate(view, window, cx);
     }
 
-    fn set_target(&mut self, target: Option<Target>, cx: &mut Context<Self>) {
+    /// Loads what the view in front shows, and pauses the others.
+    pub(crate) fn refresh_view(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.view != View::Processes {
+            self.processes.update(cx, |view, cx| view.hide(cx));
+        }
+        let driver = self.target.as_ref().map(|t| t.driver.clone());
+        match self.view {
+            View::Structure => {
+                let Some((connection, database, table)) = &self.selected else {
+                    return;
+                };
+                let Some(session) = self.sessions.get(connection) else {
+                    return;
+                };
+                let tables = session
+                    .tables
+                    .get(database)
+                    .map(|t| t.iter().map(|(name, _)| name.clone()).collect())
+                    .unwrap_or_default();
+                let (driver, database, table) =
+                    (session.driver.clone(), database.clone(), table.to_string());
+                self.structure.update(cx, |view, cx| {
+                    view.show(driver, database, table, tables, window, cx)
+                });
+            }
+            View::Processes => self
+                .processes
+                .update(cx, |view, cx| view.show(driver, window, cx)),
+            View::Variables => self
+                .variables
+                .update(cx, |view, cx| view.show(driver, window, cx)),
+            View::Data | View::Query(_) => {}
+        }
+    }
+
+    fn set_target(&mut self, target: Option<Target>, window: &mut Window, cx: &mut Context<Self>) {
         for tab in &self.tabs {
             tab.view
                 .update(cx, |view, cx| view.set_target(target.clone(), cx));
         }
         self.target = target;
+        self.load_schema(window, cx);
     }
 
-    fn open_form(
+    /// Reads the names completion offers.
+    pub(crate) fn load_schema(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(target) = self.target.clone() else {
+            return;
+        };
+        let Some(database) = target.database else {
+            self.schema.borrow_mut().clear();
+            return;
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let driver = target.driver.clone();
+            let response = backend::run(async move { driver.completions(&database).await }).await;
+            let _ = this.update(cx, |this, _| {
+                // Completion is a convenience: a failure only leaves it empty.
+                *this.schema.borrow_mut() = response.unwrap_or_default();
+            });
+        })
+        .detach();
+    }
+
+    /// Puts a query from a side panel in the editor in view.
+    fn insert_query(&mut self, sql: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(view) = self.active_view() else {
+            return;
+        };
+        let sql = sql.to_owned();
+        view.update(cx, |view, cx| {
+            view.editor
+                .update(cx, |editor, cx| editor.set_value(sql, window, cx));
+        });
+        self.focus_active(window, cx);
+        self.schedule_save(cx);
+    }
+
+    pub(crate) fn toggle_panel(
+        &mut self,
+        panel: Panel,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        // History and snippets go into an editor, so there has to be one.
+        let needs_editor = panel != Panel::Log;
+        let hidden = needs_editor && self.active_view().is_none();
+        self.panel = (self.panel != Some(panel) || hidden).then_some(panel);
+        self.log.update(cx, |log, _| log.hide());
+        match self.panel {
+            Some(Panel::History) => self.history.update(cx, |panel, cx| panel.reload(cx)),
+            Some(Panel::Snippets) => self.snippets.update(cx, |panel, cx| panel.reload(cx)),
+            Some(Panel::Log) => self.log.update(cx, |panel, cx| panel.show(cx)),
+            None => {}
+        }
+        if self.panel.is_some() && hidden {
+            match self.tabs.first().map(|t| t.id.clone()) {
+                Some(id) => self.activate(View::Query(id), window, cx),
+                None => self.add_tab(window, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let settings = self.settings.clone();
+        let dialog = cx.new(|cx| SettingsDialog::new(settings, window, cx));
+        self.settings_subscription = Some(cx.subscribe_in(
+            &dialog,
+            window,
+            |this, _, saved: &Saved, window, cx| this.apply_settings(saved.0.clone(), window, cx),
+        ));
+        window.open_dialog(cx, move |frame, _, _| {
+            frame
+                .title(tr("settings.title"))
+                .w(px(560.))
+                .child(dialog.clone())
+        });
+    }
+
+    pub(crate) fn apply_settings(
+        &mut self,
+        new: Settings,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(error) = self.storage.save_settings(&new) {
+            return notify_error(window, cx, format!("settings.json: {error}"));
+        }
+        settings::apply_language(&new);
+        settings::apply_theme(&new.theme, Some(window), cx);
+        settings::bind_keys(Some(&self.settings.hotkeys), &new.hotkeys, cx);
+        self.settings = new;
+        for (input, key) in [
+            (&self.db_filter, "sidebar.search_db"),
+            (&self.table_filter, "sidebar.search_table"),
+        ] {
+            input.update(cx, |input, cx| input.set_placeholder(tr(key), window, cx));
+        }
+        window.close_dialog(cx);
+        window.refresh();
+    }
+
+    pub(crate) fn open_form(
         &mut self,
         original: Option<SavedConnection>,
         message: Option<SharedString>,
@@ -357,6 +736,7 @@ impl Workspace {
             "conn.title_new"
         });
         let form = cx.new(|cx| ConnectionForm::new(original, message, window, cx));
+        self.form = Some(form.clone());
         self.form_subscription = Some(cx.subscribe_in(
             &form,
             window,
@@ -419,148 +799,37 @@ impl Workspace {
                 None => Ok(()),
             };
             let _ = this.update_in(cx, |this, window, cx| match stored {
-                Ok(()) => this.connect(name, window, cx),
+                Ok(()) => this.connect(name, true, window, cx),
                 Err(error) => {
                     let message = format!("{}: {error}", tr("conn.keyring_failed"));
-                    window.push_notification(Notification::error(message), cx);
+                    notify_error(window, cx, message);
                 }
             });
         })
         .detach();
     }
-
-    fn render_node(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let node = self.nodes[index].clone();
-        let row = h_flex()
-            .id(index)
-            .w_full()
-            .h(px(28.))
-            .px_2()
-            .gap_1()
-            .text_sm()
-            .cursor_pointer()
-            .hover(|style| style.bg(cx.theme().accent));
-        match node {
-            Node::Connection { name, connected } => {
-                let busy = self.connecting.contains(&name);
-                let label: SharedString = name.clone().into();
-                let edit = name.clone();
-                let close = name.clone();
-                row.child(div().flex_1().truncate().child(label))
-                    .children(busy.then(|| div().text_xs().child(tr("app.connecting"))))
-                    .children(connected.then(|| {
-                        Button::new(("close", index))
-                            .ghost()
-                            .xsmall()
-                            .label("✕")
-                            .tooltip(tr("conn.disconnect"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.disconnect(&close, cx)
-                            }))
-                    }))
-                    .child(
-                        Button::new(("edit", index))
-                            .ghost()
-                            .xsmall()
-                            .label("✎")
-                            .tooltip(tr("conn.edit"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                let original = this.connection(&edit).cloned();
-                                this.open_form(original, None, window, cx)
-                            })),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        if !this.sessions.contains_key(&name) {
-                            this.connect(name.clone(), window, cx)
-                        }
-                    }))
-            }
-            Node::Database {
-                connection,
-                name,
-                expanded,
-            } => row
-                .pl_5()
-                .child(if expanded { "▾" } else { "▸" })
-                .child(div().truncate().child(SharedString::from(name.clone())))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.toggle_database(connection.clone(), name.clone(), window, cx)
-                })),
-            Node::Table {
-                connection,
-                database,
-                name,
-            } => {
-                let selected = self
-                    .selected
-                    .as_ref()
-                    .is_some_and(|s| s.0 == connection && s.1 == database && s.2 == name);
-                let row = if selected {
-                    row.bg(cx.theme().accent)
-                } else {
-                    row
-                };
-                row.pl_10()
-                    .child(div().truncate().child(name.clone()))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_table(
-                            connection.clone(),
-                            database.clone(),
-                            name.clone(),
-                            window,
-                            cx,
-                        )
-                    }))
-            }
-        }
-    }
-
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let tree = uniform_list(
-            "tree",
-            self.nodes.len(),
-            cx.processor(|this, range: std::ops::Range<usize>, _, cx| {
-                range.map(|i| this.render_node(i, cx)).collect::<Vec<_>>()
-            }),
-        );
-        v_flex()
-            .size_full()
-            .bg(cx.theme().sidebar)
-            .child(
-                div().p_2().child(
-                    Button::new("new-connection")
-                        .w_full()
-                        .label(tr("app.new_connection"))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_form(None, None, window, cx)
-                        })),
-                ),
-            )
-            .children(self.saved.is_empty().then(|| {
-                div()
-                    .px_2()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .child(tr("app.no_connections"))
-            }))
-            .child(tree.flex_1())
-    }
 }
 
 impl Render for Workspace {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = match self.active_view() {
-            Some(view) => h_flex()
-                .items_stretch()
-                .child(div().flex_1().min_w_0().child(view))
-                .children(
-                    self.show_history
-                        .then(|| div().w(px(360.)).child(self.history.clone())),
-                ),
-            None => div().child(self.data.clone()),
+        let content = match &self.view {
+            View::Data => div().child(self.data.clone()),
+            View::Structure => div().child(self.structure.clone()),
+            View::Processes => div().child(self.processes.clone()),
+            View::Variables => div().child(self.variables.clone()),
+            View::Query(_) => div().children(self.active_view()),
         };
+        // History and snippets only make sense beside an editor.
+        let panel = self.panel.and_then(|panel| match panel {
+            Panel::Log => Some(div().child(self.log.clone())),
+            _ if self.active_view().is_none() => None,
+            Panel::History => Some(div().child(self.history.clone())),
+            Panel::Snippets => Some(div().child(self.snippets.clone())),
+        });
+        let body = h_flex()
+            .items_stretch()
+            .child(content.flex_1().min_w_0().h_full())
+            .children(panel.map(|panel| panel.w(px(360.)).h_full()));
         let main = v_flex()
             .size_full()
             .child(self.render_tabs(cx))
@@ -569,22 +838,23 @@ impl Render for Workspace {
                     .clone()
                     .map(|error| div().p_2().text_color(cx.theme().danger).child(error)),
             )
-            .child(content.flex_1().min_h_0());
+            .child(body.flex_1().min_h_0());
 
         div()
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.add_tab(window, cx)))
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
-                if let Some(id) = this.active.clone() {
+                if let View::Query(id) = this.view.clone() {
                     this.close_tab(&id, window, cx);
                 }
             }))
             .child(
                 h_resizable("layout")
+                    .with_state(&self.layout)
                     .child(
                         resizable_panel()
-                            .size(px(260.))
+                            .size(px(self.sidebar_width))
                             .child(self.render_sidebar(cx)),
                     )
                     .child(resizable_panel().child(main)),

@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Arumu
+GenericName=SQL Manager
+Comment=Manage MySQL, MariaDB, PostgreSQL and SQLite databases
+Comment[es]=Gestiona bases de datos MySQL, MariaDB, PostgreSQL y SQLite
+Comment[ca]=Gestiona bases de dades MySQL, MariaDB, PostgreSQL i SQLite
+Comment[fr]=Gérer des bases de données MySQL, MariaDB, PostgreSQL et SQLite
+Exec=arumu
+Icon=arumu
+Categories=Development;Database;
+Terminal=false
+StartupWMClass=arumu

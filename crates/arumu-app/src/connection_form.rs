@@ -2,14 +2,15 @@
 
 use arumu_core::storage::{SavedConfig, SavedConnection};
 use gpui::{
-    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _, Render,
-    SharedString, Styled as _, Window, div,
+    AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, SharedString, Styled as _, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
 use crate::tr;
+use crate::ui::choices;
 
 pub struct Submitted {
     pub connection: SavedConnection,
@@ -17,14 +18,46 @@ pub struct Submitted {
     pub password: String,
 }
 
+struct Engine {
+    id: &'static str,
+    label: &'static str,
+    /// Zero for a database file.
+    port: u16,
+    user: &'static str,
+}
+
+const ENGINES: [Engine; 3] = [
+    Engine {
+        id: "mysql",
+        label: "MySQL / MariaDB",
+        port: 3306,
+        user: "root",
+    },
+    Engine {
+        id: "postgres",
+        label: "PostgreSQL",
+        port: 5432,
+        user: "postgres",
+    },
+    Engine {
+        id: "sqlite",
+        label: "SQLite",
+        port: 0,
+        user: "",
+    },
+];
+
 pub struct ConnectionForm {
     /// The connection being edited, under the name it was saved with.
     pub original: Option<SavedConnection>,
+    engine: usize,
     name: Entity<InputState>,
     host: Entity<InputState>,
     port: Entity<InputState>,
     user: Entity<InputState>,
     password: Entity<InputState>,
+    database: Entity<InputState>,
+    file_path: Entity<InputState>,
     hidden: Entity<InputState>,
     pub message: Option<SharedString>,
 }
@@ -38,13 +71,17 @@ impl ConnectionForm {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let engine = original
+            .as_ref()
+            .and_then(|c| ENGINES.iter().position(|e| e.id == c.engine))
+            .unwrap_or(0);
         let config = original
             .as_ref()
             .map(|c| c.config.clone())
             .unwrap_or(SavedConfig {
                 host: "127.0.0.1".into(),
-                port: 3306,
-                user: "root".into(),
+                port: ENGINES[0].port,
+                user: ENGINES[0].user.into(),
                 ..Default::default()
             });
         let mut input = |value: String, cx: &mut Context<Self>| {
@@ -60,6 +97,8 @@ impl ConnectionForm {
         let host = input(config.host, cx);
         let port = input(config.port.to_string(), cx);
         let user = input(config.user, cx);
+        let database = input(config.database.unwrap_or_default(), cx);
+        let file_path = input(config.file_path.unwrap_or_default(), cx);
         let hidden = input(config.default_filter.unwrap_or_default(), cx);
         let placeholder = if original.is_some() {
             tr("conn.password_keep")
@@ -73,40 +112,130 @@ impl ConnectionForm {
         });
         ConnectionForm {
             original,
+            engine,
             name,
             host,
             port,
             user,
             password,
+            database,
+            file_path,
             hidden,
             message,
         }
     }
 
-    fn submit(&mut self, cx: &mut Context<Self>) {
-        let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
-        let (name, host, user) = (text(&self.name), text(&self.host), text(&self.user));
-        let port = text(&self.port).parse::<u16>().ok().filter(|&p| p > 0);
-        let Some(port) = port.filter(|_| !name.is_empty() && !host.is_empty() && !user.is_empty())
-        else {
-            self.message = Some(tr("conn.invalid"));
-            cx.notify();
-            return;
-        };
-        let password = self.password.read(cx).value().to_string();
-        let hidden = text(&self.hidden);
+    /// Switches engine, moving port and user that are still the old defaults.
+    pub(crate) fn pick_engine(
+        &mut self,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (old, new) = (&ENGINES[self.engine], &ENGINES[index]);
+        if new.port > 0 {
+            let defaults = [
+                (&self.port, old.port.to_string(), new.port.to_string()),
+                (&self.user, old.user.to_owned(), new.user.to_owned()),
+            ];
+            for (input, was, becomes) in defaults {
+                let value = input.read(cx).value();
+                // SQLite has no defaults, so whatever is there is left over.
+                if value.as_ref() == was || old.port == 0 {
+                    input.update(cx, |input, cx| input.set_value(becomes, window, cx));
+                }
+            }
+        }
+        self.engine = index;
+        cx.notify();
+    }
 
+    fn browse(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        let file_path = self.file_path.clone();
+        cx.spawn_in(window, async move |_, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            if let Some(path) = paths.first() {
+                let path = path.to_string_lossy().into_owned();
+                let _ =
+                    file_path.update_in(cx, |input, window, cx| input.set_value(path, window, cx));
+            }
+        })
+        .detach();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn fill_file(
+        &mut self,
+        name: &str,
+        path: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        for (input, value) in [(&self.name, name), (&self.file_path, path)] {
+            let value = value.to_owned();
+            input.update(cx, |input, cx| input.set_value(value, window, cx));
+        }
+    }
+
+    pub(crate) fn submit(&mut self, cx: &mut Context<Self>) {
+        let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
+        let filled = |value: String| (!value.is_empty()).then_some(value);
+        let engine = &ENGINES[self.engine];
+        let file = engine.port == 0;
+        let name = text(&self.name);
         let mut connection = self.original.clone().unwrap_or_else(|| SavedConnection {
             name: String::new(),
-            engine: "mysql".into(),
+            engine: String::new(),
             config: SavedConfig::default(),
             other: Default::default(),
         });
+        let valid = if file {
+            let path = text(&self.file_path);
+            let valid = !path.is_empty();
+            connection.config.file_path = Some(path);
+            valid
+        } else {
+            let (host, user) = (text(&self.host), text(&self.user));
+            let port = text(&self.port).parse::<u16>().ok().filter(|&p| p > 0);
+            let valid = !host.is_empty() && !user.is_empty() && port.is_some();
+            connection.config.host = host;
+            connection.config.port = port.unwrap_or_default();
+            connection.config.user = user;
+            connection.config.database = filled(text(&self.database));
+            connection.config.default_filter = filled(text(&self.hidden));
+            valid
+        };
+        if name.is_empty() || !valid {
+            self.message = Some(tr(if file {
+                "conn.invalid_file"
+            } else {
+                "conn.invalid"
+            }));
+            cx.notify();
+            return;
+        }
         connection.name = name;
-        connection.config.host = host;
-        connection.config.port = port;
-        connection.config.user = user;
-        connection.config.default_filter = (!hidden.is_empty()).then_some(hidden);
+        // Keeps an imported `mariadb` or `postgresql` as it was written.
+        if self
+            .original
+            .as_ref()
+            .is_none_or(|c| ENGINES.iter().position(|e| e.id == c.engine) != Some(self.engine))
+        {
+            connection.engine = engine.id.into();
+        }
+        let password = if file {
+            String::new()
+        } else {
+            self.password.read(cx).value().to_string()
+        };
         cx.emit(Submitted {
             connection,
             password,
@@ -122,6 +251,34 @@ impl Render for ConnectionForm {
                 .child(div().text_sm().child(tr(label)))
                 .child(Input::new(input))
         };
+        let labels = ENGINES.each_ref().map(|e| SharedString::from(e.label));
+        let engines = choices("engine", &labels, self.engine, cx, Self::pick_engine);
+        let fields = if ENGINES[self.engine].port == 0 {
+            v_flex().gap_3().child(
+                h_flex()
+                    .gap_2()
+                    .items_end()
+                    .child(field("conn.file", &self.file_path).flex_1())
+                    .child(
+                        Button::new("browse")
+                            .label(tr("conn.browse"))
+                            .on_click(cx.listener(|this, _, window, cx| this.browse(window, cx))),
+                    ),
+            )
+        } else {
+            v_flex()
+                .gap_3()
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(field("conn.host", &self.host).flex_1())
+                        .child(field("conn.port", &self.port).w_24()),
+                )
+                .child(field("conn.user", &self.user))
+                .child(field("conn.password", &self.password))
+                .child(field("conn.database", &self.database))
+                .child(field("conn.hidden", &self.hidden))
+        };
         v_flex()
             .gap_3()
             .children(
@@ -129,16 +286,9 @@ impl Render for ConnectionForm {
                     .clone()
                     .map(|m| div().text_color(cx.theme().danger).child(m)),
             )
+            .child(engines)
             .child(field("conn.name", &self.name))
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(field("conn.host", &self.host).flex_1())
-                    .child(field("conn.port", &self.port).w_24()),
-            )
-            .child(field("conn.user", &self.user))
-            .child(field("conn.password", &self.password))
-            .child(field("conn.hidden", &self.hidden))
+            .child(fields)
             .child(
                 h_flex().justify_end().child(
                     Button::new("save-connection")

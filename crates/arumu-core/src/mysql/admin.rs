@@ -1,0 +1,490 @@
+//! Structure and server administration for MySQL and MariaDB.
+
+use std::collections::BTreeMap;
+use std::time::Instant;
+
+use async_trait::async_trait;
+use mysql_async::prelude::Queryable;
+use mysql_async::{Conn, Params, Row};
+
+use super::{MySqlDriver, optional_string, string, to_rows};
+use crate::admin::{Cancellation, FOREIGN_KEY_RULES};
+use crate::{
+    Admin, CancelHandle, ColumnInfo, Dialect, Error, ForeignKey, IndexInfo, IndexKind, Position,
+    Result, Rows, SchemaChange, Value, log,
+};
+
+/// Keeps multi-row INSERTs well under every server's parameter limit.
+const INSERT_PARAMETERS: usize = 1000;
+
+impl MySqlDriver {
+    async fn text_rows(&self, sql: &str) -> Result<Rows> {
+        let started = Instant::now();
+        let mut conn = self.conn(None).await?;
+        let read = async {
+            let mut result = conn.query_iter(sql).await?;
+            let columns = result.columns();
+            let rows: Vec<Row> = result.collect().await?;
+            result.drop_result().await?;
+            Ok::<_, Error>(to_rows(columns.as_deref().unwrap_or(&[]), rows))
+        };
+        let outcome = read.await;
+        log::record(
+            sql,
+            started.elapsed(),
+            outcome.as_ref().err().map(Error::to_string),
+        );
+        outcome
+    }
+
+    fn column_definition(&self, column: &ColumnInfo) -> Result<String> {
+        if column.name.trim().is_empty() || column.column_type.trim().is_empty() {
+            return Err(Error::Invalid("a column needs a name and a type".into()));
+        }
+        let mut sql = format!(
+            "{} {}",
+            self.escape_identifier(&column.name),
+            column.column_type.trim()
+        );
+        if let Some(collation) = column.collation.as_deref().filter(|c| !c.is_empty()) {
+            if !collation
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_')
+            {
+                return Err(Error::Invalid(format!("invalid collation: {collation}")));
+            }
+            sql += &format!(" COLLATE {collation}");
+        }
+        if let Some((expression, stored)) = &column.generated {
+            let kind = if *stored { "STORED" } else { "VIRTUAL" };
+            sql += &format!(" GENERATED ALWAYS AS ({expression}) {kind}");
+        } else {
+            sql += if column.nullable {
+                " NULL"
+            } else {
+                " NOT NULL"
+            };
+            let default = column
+                .default
+                .as_deref()
+                .map(str::trim)
+                .filter(|d| !d.is_empty());
+            if let Some(default) =
+                default.filter(|d| column.nullable || !d.eq_ignore_ascii_case("NULL"))
+            {
+                sql += &format!(" DEFAULT {default}");
+            }
+            let extra = column.extra.to_ascii_lowercase();
+            if extra.contains("auto_increment") {
+                sql += " AUTO_INCREMENT";
+            }
+            if let Some(at) = extra.find("on update ") {
+                sql += &format!(" ON UPDATE {}", column.extra[at + 10..].trim());
+            }
+        }
+        if !column.comment.is_empty() {
+            sql += &format!(" COMMENT {}", self.escape_literal(&column.comment));
+        }
+        Ok(sql)
+    }
+
+    fn position(&self, position: &Position) -> String {
+        match position {
+            Position::Unchanged => String::new(),
+            Position::First => " FIRST".into(),
+            Position::After(name) => format!(" AFTER {}", self.escape_identifier(name)),
+        }
+    }
+
+    fn identifiers(&self, names: &[String]) -> String {
+        let escaped: Vec<String> = names.iter().map(|n| self.escape_identifier(n)).collect();
+        escaped.join(", ")
+    }
+
+    /// Turns `COLUMN_DEFAULT` into the SQL expression it stands for.
+    fn default_expression(
+        &self,
+        raw: Option<String>,
+        extra: &str,
+        nullable: bool,
+    ) -> Option<String> {
+        // MariaDB already reports an expression, `NULL` included.
+        if self.mariadb {
+            return raw;
+        }
+        match raw {
+            None => nullable.then(|| "NULL".into()),
+            Some(value) if value.starts_with("CURRENT_TIMESTAMP") => Some(value),
+            Some(value) if extra.contains("DEFAULT_GENERATED") => Some(format!("({value})")),
+            Some(value) => Some(self.escape_literal(&value)),
+        }
+    }
+
+    pub(super) async fn read_columns(
+        &self,
+        database: &str,
+        table: &str,
+    ) -> Result<Vec<ColumnInfo>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .exec(
+                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA, \
+                 COLUMN_COMMENT, COLLATION_NAME, GENERATION_EXPRESSION \
+                 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
+                 ORDER BY ORDINAL_POSITION",
+                (database, table),
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let mut v = r.unwrap().into_iter();
+                let name = string(&mut v);
+                let column_type = string(&mut v);
+                let nullable = string(&mut v) == "YES";
+                let primary_key = string(&mut v) == "PRI";
+                let default = optional_string(&mut v);
+                let extra = string(&mut v);
+                let comment = string(&mut v);
+                let collation = optional_string(&mut v);
+                let expression = optional_string(&mut v).filter(|e| !e.is_empty());
+                let generated = expression.map(|e| {
+                    let stored = extra.contains("STORED") || extra.contains("PERSISTENT");
+                    // MySQL reports the quotes inside the expression escaped.
+                    let e = if self.mariadb {
+                        e
+                    } else {
+                        e.replace("\\'", "'")
+                    };
+                    (e, stored)
+                });
+                let default = self.default_expression(default, &extra, nullable);
+                ColumnInfo {
+                    name,
+                    column_type,
+                    nullable,
+                    primary_key,
+                    default,
+                    extra,
+                    comment,
+                    collation,
+                    generated,
+                }
+            })
+            .collect())
+    }
+
+    async fn insert_batches(
+        &self,
+        conn: &mut Conn,
+        target: &str,
+        columns: &[String],
+        rows: &[Vec<Value>],
+    ) -> Result<()> {
+        let tuple = format!("({})", vec!["?"; columns.len()].join(", "));
+        for batch in rows.chunks((INSERT_PARAMETERS / columns.len()).max(1)) {
+            let sql = format!(
+                "INSERT INTO {target} ({}) VALUES {}",
+                self.identifiers(columns),
+                vec![tuple.as_str(); batch.len()].join(", ")
+            );
+            let params = batch
+                .iter()
+                .flatten()
+                .cloned()
+                .map(super::parameter)
+                .collect();
+            conn.exec_drop(sql, Params::Positional(params)).await?;
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Admin for MySqlDriver {
+    async fn indexes(&self, database: &str, table: &str) -> Result<Vec<IndexInfo>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .exec(
+                "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE, INDEX_TYPE \
+                 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
+                 ORDER BY INDEX_NAME, SEQ_IN_INDEX",
+                (database, table),
+            )
+            .await?;
+        let mut indexes: Vec<IndexInfo> = Vec::new();
+        for row in rows {
+            let mut v = row.unwrap().into_iter();
+            let (name, column) = (string(&mut v), string(&mut v));
+            let (non_unique, method) = (string(&mut v), string(&mut v));
+            match indexes.iter_mut().find(|i| i.name == name) {
+                Some(index) => index.columns.push(column),
+                None => {
+                    let kind = match method.as_str() {
+                        _ if name == "PRIMARY" => IndexKind::Primary,
+                        "FULLTEXT" => IndexKind::Fulltext,
+                        "SPATIAL" => IndexKind::Spatial,
+                        _ if non_unique == "0" => IndexKind::Unique,
+                        _ => IndexKind::Index,
+                    };
+                    indexes.push(IndexInfo {
+                        name,
+                        columns: vec![column],
+                        kind,
+                    });
+                }
+            }
+        }
+        Ok(indexes)
+    }
+
+    async fn foreign_keys(&self, database: &str, table: &str) -> Result<Vec<ForeignKey>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .exec(
+                "SELECT k.CONSTRAINT_NAME, k.COLUMN_NAME, k.REFERENCED_TABLE_NAME, \
+                 k.REFERENCED_COLUMN_NAME, r.UPDATE_RULE, r.DELETE_RULE \
+                 FROM information_schema.KEY_COLUMN_USAGE k \
+                 JOIN information_schema.REFERENTIAL_CONSTRAINTS r \
+                 ON k.CONSTRAINT_NAME = r.CONSTRAINT_NAME \
+                 AND k.CONSTRAINT_SCHEMA = r.CONSTRAINT_SCHEMA AND k.TABLE_NAME = r.TABLE_NAME \
+                 WHERE k.TABLE_SCHEMA = ? AND k.TABLE_NAME = ? \
+                 AND k.REFERENCED_TABLE_NAME IS NOT NULL \
+                 ORDER BY k.CONSTRAINT_NAME, k.ORDINAL_POSITION",
+                (database, table),
+            )
+            .await?;
+        let mut keys = BTreeMap::<String, ForeignKey>::new();
+        for row in rows {
+            let mut v = row.unwrap().into_iter();
+            let (name, column) = (string(&mut v), string(&mut v));
+            let (referenced_table, referenced) = (string(&mut v), string(&mut v));
+            let (on_update, on_delete) = (string(&mut v), string(&mut v));
+            let key = keys.entry(name.clone()).or_insert_with(|| ForeignKey {
+                name,
+                referenced_table,
+                on_update,
+                on_delete,
+                ..Default::default()
+            });
+            key.columns.push(column);
+            key.referenced_columns.push(referenced);
+        }
+        Ok(keys.into_values().collect())
+    }
+
+    async fn create_statement(&self, database: &str, table: &str) -> Result<String> {
+        let sql = format!("SHOW CREATE TABLE {}", self.qualified(database, table));
+        let rows = self.text_rows(&sql).await?;
+        // The second column, for tables and views alike.
+        match rows.rows.first().and_then(|r| r.get(1)) {
+            Some(Value::Text(statement)) => Ok(statement.to_string()),
+            _ => Ok(String::new()),
+        }
+    }
+
+    fn schema_change_sql(
+        &self,
+        database: &str,
+        table: &str,
+        change: &SchemaChange,
+    ) -> Result<Vec<String>> {
+        let alter = format!("ALTER TABLE {}", self.qualified(database, table));
+        let action = match change {
+            SchemaChange::AddColumn { column, position } => format!(
+                "ADD COLUMN {}{}",
+                self.column_definition(column)?,
+                self.position(position)
+            ),
+            SchemaChange::ModifyColumn {
+                old,
+                column,
+                position,
+            } => format!(
+                "CHANGE COLUMN {} {}{}",
+                self.escape_identifier(&old.name),
+                self.column_definition(column)?,
+                self.position(position)
+            ),
+            SchemaChange::DropColumn(name) => {
+                format!("DROP COLUMN {}", self.escape_identifier(name))
+            }
+            SchemaChange::AddIndex(index) => {
+                if index.columns.is_empty() {
+                    return Err(Error::Invalid("an index needs columns".into()));
+                }
+                let columns = self.identifiers(&index.columns);
+                let kind = match index.kind {
+                    IndexKind::Primary => {
+                        return Ok(vec![format!("{alter} ADD PRIMARY KEY ({columns})")]);
+                    }
+                    IndexKind::Unique => "UNIQUE INDEX",
+                    IndexKind::Index => "INDEX",
+                    IndexKind::Fulltext => "FULLTEXT INDEX",
+                    IndexKind::Spatial => "SPATIAL INDEX",
+                };
+                if index.name.is_empty() {
+                    format!("ADD {kind} ({columns})")
+                } else {
+                    format!(
+                        "ADD {kind} {} ({columns})",
+                        self.escape_identifier(&index.name)
+                    )
+                }
+            }
+            SchemaChange::DropIndex(index) if index.kind == IndexKind::Primary => {
+                "DROP PRIMARY KEY".into()
+            }
+            SchemaChange::DropIndex(index) => {
+                format!("DROP INDEX {}", self.escape_identifier(&index.name))
+            }
+            SchemaChange::AddForeignKey(key) => {
+                if key.columns.is_empty()
+                    || key.referenced_table.is_empty()
+                    || key.columns.len() != key.referenced_columns.len()
+                {
+                    return Err(Error::Invalid(
+                        "a foreign key needs matching columns and a referenced table".into(),
+                    ));
+                }
+                let mut sql = String::from("ADD");
+                if !key.name.is_empty() {
+                    sql += &format!(" CONSTRAINT {}", self.escape_identifier(&key.name));
+                }
+                sql += &format!(
+                    " FOREIGN KEY ({}) REFERENCES {} ({})",
+                    self.identifiers(&key.columns),
+                    self.qualified(database, &key.referenced_table),
+                    self.identifiers(&key.referenced_columns)
+                );
+                for (clause, rule) in [("ON UPDATE", &key.on_update), ("ON DELETE", &key.on_delete)]
+                {
+                    if rule.is_empty() {
+                        continue;
+                    }
+                    let rule = rule.to_ascii_uppercase();
+                    if !FOREIGN_KEY_RULES.contains(&rule.as_str()) {
+                        return Err(Error::Invalid(format!("invalid {clause} rule: {rule}")));
+                    }
+                    sql += &format!(" {clause} {rule}");
+                }
+                sql
+            }
+            SchemaChange::DropForeignKey(name) => {
+                format!("DROP FOREIGN KEY {}", self.escape_identifier(name))
+            }
+        };
+        Ok(vec![format!("{alter} {action}")])
+    }
+
+    async fn completions(&self, database: &str) -> Result<Vec<(String, Vec<String>)>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .exec(
+                "SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS \
+                 WHERE TABLE_SCHEMA = ? ORDER BY TABLE_NAME, ORDINAL_POSITION",
+                (database,),
+            )
+            .await?;
+        let mut tables: Vec<(String, Vec<String>)> = Vec::new();
+        for row in rows {
+            let mut v = row.unwrap().into_iter();
+            let (table, column) = (string(&mut v), string(&mut v));
+            match tables.last_mut().filter(|(name, _)| *name == table) {
+                Some((_, columns)) => columns.push(column),
+                None => tables.push((table, vec![column])),
+            }
+        }
+        Ok(tables)
+    }
+
+    async fn insert_rows(
+        &self,
+        database: &str,
+        table: &str,
+        columns: &[String],
+        rows: &[Vec<Value>],
+    ) -> Result<u64> {
+        if columns.is_empty() || rows.is_empty() {
+            return Ok(0);
+        }
+        if rows.iter().any(|r| r.len() != columns.len()) {
+            return Err(Error::Invalid("every row needs a value per column".into()));
+        }
+        let target = self.qualified(database, table);
+        let started = Instant::now();
+        let mut conn = self.conn(None).await?;
+        conn.query_drop("START TRANSACTION").await?;
+        let outcome = self.insert_batches(&mut conn, &target, columns, rows).await;
+        let outcome = match outcome {
+            Ok(()) => conn.query_drop("COMMIT").await.map_err(Error::from),
+            Err(error) => {
+                // The original error matters more than a failed rollback.
+                let _ = conn.query_drop("ROLLBACK").await;
+                Err(error)
+            }
+        };
+        let summary = format!("INSERT INTO {target} ({} rows)", rows.len());
+        log::record(
+            &summary,
+            started.elapsed(),
+            outcome.as_ref().err().map(Error::to_string),
+        );
+        outcome.map(|()| rows.len() as u64)
+    }
+
+    async fn cancel(&self, handle: &CancelHandle) -> Result<()> {
+        if let Some(Cancellation::Server(id)) = handle.get() {
+            let kill = format!("KILL QUERY {id}");
+            self.conn(None).await?.query_drop(kill).await?;
+        }
+        Ok(())
+    }
+
+    async fn processes(&self) -> Result<Rows> {
+        self.text_rows("SHOW FULL PROCESSLIST").await
+    }
+
+    async fn kill_process(&self, id: u64) -> Result<()> {
+        self.text_rows(&format!("KILL {id}")).await.map(drop)
+    }
+
+    async fn variables(&self) -> Result<(Rows, Rows)> {
+        Ok((
+            self.text_rows("SHOW VARIABLES").await?,
+            self.text_rows("SHOW GLOBAL STATUS").await?,
+        ))
+    }
+
+    fn maintenance_operations(&self) -> &'static [&'static str] {
+        &["ANALYZE", "OPTIMIZE", "CHECK", "REPAIR"]
+    }
+
+    async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>> {
+        if !self.maintenance_operations().contains(&operation) {
+            return Err(Error::Invalid(format!("unknown operation: {operation}")));
+        }
+        let sql = format!("{operation} TABLE {}", self.qualified(database, table));
+        let answer = self.text_rows(&sql).await?;
+        // The first two columns repeat the table and the operation.
+        Ok(answer
+            .rows
+            .iter()
+            .map(|row| {
+                let cells: Vec<&str> = row
+                    .iter()
+                    .skip(2)
+                    .map(|v| match v {
+                        Value::Text(text) => &**text,
+                        _ => "",
+                    })
+                    .collect();
+                cells.join(": ")
+            })
+            .collect())
+    }
+}

@@ -121,6 +121,78 @@ pub struct TabState {
     pub active_tab: String,
 }
 
+/// What was open, restored at the next start.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SessionState {
+    pub active_server_names: Vec<String>,
+    pub selected_server_name: Option<String>,
+    /// `server:database`.
+    pub expanded_database_ids: Vec<String>,
+    pub db_filter: String,
+    pub table_filter: String,
+    pub sidebar_width: Option<f32>,
+    pub query_editor_height: Option<f32>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Snippet {
+    pub id: String,
+    pub name: String,
+    pub sql: String,
+    /// RFC 3339, in UTC.
+    pub created_at: String,
+}
+
+impl Snippet {
+    pub fn new(name: &str, sql: &str) -> Self {
+        let now = Utc::now();
+        Snippet {
+            id: now.timestamp_micros().to_string(),
+            name: name.to_owned(),
+            sql: sql.to_owned(),
+            created_at: now.to_rfc3339_opts(SecondsFormat::Millis, true),
+        }
+    }
+}
+
+/// `settings.json`. Empty strings mean the default.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    /// `auto`, `en`, `es`, `ca` or `fr`.
+    pub language: String,
+    /// `system`, `light` or `dark`.
+    pub theme: String,
+    /// `standard` or `compact`.
+    pub menu_density: String,
+    pub hotkeys: Hotkeys,
+    #[serde(flatten)]
+    pub other: Map<String, Json>,
+}
+
+/// Written like `Ctrl+Shift+T`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Hotkeys {
+    pub close_tab: String,
+    pub execute_all: String,
+    pub execute_statement: String,
+    pub new_tab: String,
+}
+
+impl Default for Hotkeys {
+    fn default() -> Self {
+        Hotkeys {
+            close_tab: "Ctrl+W".into(),
+            execute_all: "F9".into(),
+            execute_statement: "Shift+F9".into(),
+            new_tab: "Ctrl+T".into(),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SavedConnection {
     pub name: String,
@@ -142,6 +214,9 @@ pub struct SavedConfig {
     pub password: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub database: Option<String>,
+    /// The database file of an SQLite connection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file_path: Option<String>,
     /// Comma-separated database names to hide from the sidebar.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_filter: Option<String>,
@@ -165,6 +240,13 @@ impl SavedConnection {
             user: self.config.user.clone(),
             password,
             database: self.config.database.clone().filter(|d| !d.is_empty()),
+            // The Electron app fell back to the host field.
+            file_path: self
+                .config
+                .file_path
+                .clone()
+                .filter(|p| !p.is_empty())
+                .unwrap_or_else(|| self.config.host.clone()),
         }
     }
 
@@ -229,8 +311,37 @@ impl Storage {
 
     /// Updates the tabs in `state.json`, keeping everything else in it.
     pub fn save_tabs(&self, tabs: &TabState) -> Result<()> {
+        self.merge_state(tabs)
+    }
+
+    pub fn session(&self) -> Result<SessionState> {
+        Ok(self.read_json("state.json")?.unwrap_or_default())
+    }
+
+    pub fn save_session(&self, session: &SessionState) -> Result<()> {
+        self.merge_state(session)
+    }
+
+    /// Newest first.
+    pub fn snippets(&self) -> Result<Vec<Snippet>> {
+        Ok(self.read_json("snippets.json")?.unwrap_or_default())
+    }
+
+    pub fn save_snippets(&self, snippets: &[Snippet]) -> Result<()> {
+        self.write_json("snippets.json", &snippets)
+    }
+
+    pub fn settings(&self) -> Result<Settings> {
+        Ok(self.read_json("settings.json")?.unwrap_or_default())
+    }
+
+    pub fn save_settings(&self, settings: &Settings) -> Result<()> {
+        self.write_json("settings.json", settings)
+    }
+
+    fn merge_state<T: Serialize>(&self, part: &T) -> Result<()> {
         let mut state: Map<String, Json> = self.read_json("state.json")?.unwrap_or_default();
-        if let Json::Object(fields) = serde_json::to_value(tabs)? {
+        if let Json::Object(fields) = serde_json::to_value(part)? {
             state.extend(fields);
         }
         self.write_json("state.json", &state)

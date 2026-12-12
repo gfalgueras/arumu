@@ -12,9 +12,11 @@ The app is being rewritten in Rust + GPUI in `crates/`; new work goes there. The
 
 ```bash
 scripts/dev check                  # fmt, clippy, i18n
-scripts/dev test [filter]          # starts a throwaway MariaDB for the server tests
+scripts/dev test [filter]          # starts throwaway MariaDB and PostgreSQL servers
 scripts/dev db seed | sql "…" | stop
-scripts/dev run -t 6               # smoke launch on throwaway data (no -t: stays open)
+scripts/dev pg seed | sql "…" | stop
+scripts/dev package                # release build and package (RPM or DEB)
+scripts/dev run -t 6               # smoke launch with sample MariaDB, PostgreSQL and SQLite connections (no -t: stays open)
 scripts/dev api gpui-component -i TableState     # signatures; also: REGEX, -s FILE:A-B
 scripts/dev outline PATH…          # definitions with line numbers, instead of reading whole files
 scripts/dev crate NAME… | doctor | setup
@@ -22,6 +24,8 @@ scripts/dev crate NAME… | doctor | setup
 
 - Keep `arumu-core` free of UI dependencies; database and keyring work runs on Tokio through `arumu-app/src/backend.rs`, never on the UI thread.
 - A script runs on one connection (`Driver::execute`), so transactions and session variables work.
+- Three engines implement `Driver` + `Admin` (MySQL, PostgreSQL, SQLite); a new method needs all three. `tests/engines.rs` runs the same journey through SQLite and PostgreSQL.
+- Structure changes go through `Admin::schema_change_sql`, whose output is both previewed and executed.
 - `gpui` here is the `gpui-pre` snapshot that `gpui-component` pins. Check APIs against the sources in the Cargo registry, not documentation for official GPUI.
 - UI strings go through `tr()` / `t!`, with all four languages in `crates/arumu-app/locales/app.yml`.
 

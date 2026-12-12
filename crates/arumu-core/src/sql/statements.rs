@@ -1,27 +1,53 @@
 use std::ops::Range;
 
+/// The dialects differ in what can hide a `;`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Syntax {
+    MySql,
+    Postgres,
+    Sqlite,
+}
+
 /// Byte ranges of the `;`-separated statements in `sql`, untrimmed. Semicolons
 /// inside strings, quoted identifiers and comments do not split.
-fn segments(sql: &str) -> Vec<Range<usize>> {
+fn segments(sql: &str, syntax: Syntax) -> Vec<Range<usize>> {
     let bytes = sql.as_bytes();
     let mut out = Vec::new();
     let (mut start, mut i) = (0, 0);
     while i < bytes.len() {
         match bytes[i] {
             quote @ (b'\'' | b'"' | b'`') => {
+                // Only MySQL, and PostgreSQL's E'…', escape with a backslash.
+                let escapes = match syntax {
+                    Syntax::MySql => quote != b'`',
+                    Syntax::Postgres => {
+                        quote == b'\'' && i > 0 && matches!(bytes[i - 1], b'E' | b'e')
+                    }
+                    Syntax::Sqlite => false,
+                };
                 i += 1;
                 // A doubled quote closes and immediately reopens, which is fine.
                 while i < bytes.len() && bytes[i] != quote {
-                    i += if bytes[i] == b'\\' && quote != b'`' {
-                        2
-                    } else {
-                        1
-                    };
+                    i += if escapes && bytes[i] == b'\\' { 2 } else { 1 };
                 }
             }
-            b'#' => i = end_of_line(bytes, i),
+            b'[' if syntax == Syntax::Sqlite => {
+                i = sql[i..].find(']').map_or(bytes.len(), |n| i + n);
+            }
+            // A dollar-quoted body, such as a function's.
+            b'$' if syntax == Syntax::Postgres && (i == 0 || !is_name(bytes[i - 1])) => {
+                if let Some(tag) = dollar_tag(&sql[i..]) {
+                    let body = i + tag.len();
+                    i = sql[body..]
+                        .find(tag)
+                        .map_or(bytes.len(), |m| body + m + tag.len() - 1);
+                }
+            }
+            b'#' if syntax == Syntax::MySql => i = end_of_line(bytes, i),
+            // MySQL needs a space after the dashes.
             b'-' if bytes.get(i + 1) == Some(&b'-')
-                && bytes.get(i + 2).is_none_or(u8::is_ascii_whitespace) =>
+                && (syntax != Syntax::MySql
+                    || bytes.get(i + 2).is_none_or(u8::is_ascii_whitespace)) =>
             {
                 i = end_of_line(bytes, i)
             }
@@ -30,7 +56,8 @@ fn segments(sql: &str) -> Vec<Range<usize>> {
                     .find("*/")
                     .map_or(bytes.len(), |n| i + 2 + n + 1);
             }
-            b';' => {
+            // A trigger's body holds statements of its own, up to END.
+            b';' if syntax != Syntax::Sqlite || !inside_trigger(&sql[start..i]) => {
                 out.push(start..i);
                 start = i + 1;
             }
@@ -40,6 +67,32 @@ fn segments(sql: &str) -> Vec<Range<usize>> {
     }
     out.push(start..sql.len());
     out
+}
+
+fn is_name(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
+}
+
+/// The `$tag$` that `text` starts with. `$1` is a parameter, not a tag.
+fn dollar_tag(text: &str) -> Option<&str> {
+    let bytes = text.as_bytes();
+    let end = 1 + bytes[1..].iter().position(|&b| !is_name(b))?;
+    (bytes[end] == b'$' && !bytes[1].is_ascii_digit()).then(|| &text[..=end])
+}
+
+fn inside_trigger(statement: &str) -> bool {
+    let words: Vec<String> = statement
+        .split_whitespace()
+        .take(3)
+        .map(str::to_ascii_uppercase)
+        .collect();
+    let trigger =
+        words.first().is_some_and(|w| w == "CREATE") && words.iter().any(|w| w == "TRIGGER");
+    let ended = statement
+        .split_whitespace()
+        .next_back()
+        .is_some_and(|w| w.eq_ignore_ascii_case("END"));
+    trigger && !ended
 }
 
 fn end_of_line(bytes: &[u8], from: usize) -> usize {
@@ -65,8 +118,8 @@ fn has_code(segment: &str) -> bool {
 }
 
 /// The executable statements in `sql`, trimmed and without the separators.
-pub fn split_statements(sql: &str) -> Vec<&str> {
-    segments(sql)
+pub fn split_statements(sql: &str, syntax: Syntax) -> Vec<&str> {
+    segments(sql, syntax)
         .into_iter()
         .map(|r| sql[r].trim())
         .filter(|s| has_code(s))
@@ -75,9 +128,9 @@ pub fn split_statements(sql: &str) -> Vec<&str> {
 
 /// The statement under the byte offset `cursor`; after the last `;`, or between
 /// two, the preceding statement.
-pub fn statement_at(sql: &str, cursor: usize) -> Option<&str> {
+pub fn statement_at(sql: &str, cursor: usize, syntax: Syntax) -> Option<&str> {
     let mut previous = None;
-    for range in segments(sql) {
+    for range in segments(sql, syntax) {
         let statement = sql[range.clone()].trim();
         let code = has_code(statement);
         if cursor <= range.end {
@@ -103,7 +156,7 @@ mod tests {
     fn splits_outside_quotes_and_comments() {
         let sql = "SELECT ';' AS a; -- x; y\nSELECT `b;c`, \"d\\\";\" /* ; */;\n# ;\n";
         assert_eq!(
-            split_statements(sql),
+            split_statements(sql, Syntax::MySql),
             [
                 "SELECT ';' AS a",
                 "-- x; y\nSELECT `b;c`, \"d\\\";\" /* ; */"
@@ -114,10 +167,35 @@ mod tests {
     #[test]
     fn finds_statement_at_cursor() {
         let sql = "SELECT 1;\nSELECT 2;\n";
-        assert_eq!(statement_at(sql, 3), Some("SELECT 1"));
-        assert_eq!(statement_at(sql, 9), Some("SELECT 1"));
-        assert_eq!(statement_at(sql, 14), Some("SELECT 2"));
-        assert_eq!(statement_at(sql, sql.len()), Some("SELECT 2"));
-        assert_eq!(statement_at("  ", 1), None);
+        assert_eq!(statement_at(sql, 3, Syntax::MySql), Some("SELECT 1"));
+        assert_eq!(statement_at(sql, 9, Syntax::MySql), Some("SELECT 1"));
+        assert_eq!(statement_at(sql, 14, Syntax::MySql), Some("SELECT 2"));
+        assert_eq!(
+            statement_at(sql, sql.len(), Syntax::MySql),
+            Some("SELECT 2")
+        );
+        assert_eq!(statement_at("  ", 1, Syntax::MySql), None);
+    }
+
+    #[test]
+    fn follows_each_dialect() {
+        let function =
+            "CREATE FUNCTION f() AS $body$ SELECT 1; $body$; SELECT '\\';--x;\nSELECT $1";
+        assert_eq!(
+            split_statements(function, Syntax::Postgres),
+            [
+                "CREATE FUNCTION f() AS $body$ SELECT 1; $body$",
+                "SELECT '\\'",
+                "--x;\nSELECT $1"
+            ]
+        );
+        let trigger = "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; END; SELECT [a;b]";
+        assert_eq!(
+            split_statements(trigger, Syntax::Sqlite),
+            [
+                "CREATE TRIGGER t AFTER INSERT ON a BEGIN DELETE FROM b; END",
+                "SELECT [a;b]"
+            ]
+        );
     }
 }

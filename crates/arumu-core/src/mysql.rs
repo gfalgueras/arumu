@@ -1,5 +1,7 @@
 //! MySQL and MariaDB.
 
+mod admin;
+
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::Instant;
@@ -9,17 +11,21 @@ use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Column, Conn, OptsBuilder, Params, Pool, PoolConstraints, PoolOpts, Row};
 
-use crate::sql::{Filter, build_row_edit, parse_filter};
+use crate::admin::Cancellation;
+use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
-    ColumnInfo, ConnectionConfig, Dialect, Driver, Error, QueryOutput, Result, RowEdit, Rows,
-    SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value,
+    CancelHandle, ColumnInfo, ConnectionConfig, Dialect, Driver, Error, QueryOutput, Result,
+    RowEdit, Rows, SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
 };
 
 /// Character set number MySQL reports for raw bytes.
 const BINARY_CHARSET: u16 = 63;
+/// Rows of one result set kept in memory.
+pub const MAX_RESULT_ROWS: usize = 200_000;
 
 pub struct MySqlDriver {
     config: ConnectionConfig,
+    mariadb: bool,
     /// One pool per selected database, so a connection never inherits another
     /// query's `USE`.
     pools: Mutex<HashMap<Option<String>, Pool>>,
@@ -28,11 +34,14 @@ pub struct MySqlDriver {
 impl MySqlDriver {
     /// Fails if the server cannot be reached or rejects the login.
     pub async fn connect(config: ConnectionConfig) -> Result<Self> {
-        let driver = MySqlDriver {
+        let mut driver = MySqlDriver {
             config,
+            mariadb: false,
             pools: Mutex::default(),
         };
-        driver.conn(driver.config.database.as_deref()).await?;
+        let mut conn = driver.conn(driver.config.database.as_deref()).await?;
+        let version: Option<String> = conn.query_first("SELECT VERSION()").await?;
+        driver.mariadb = version.is_some_and(|v| v.contains("MariaDB"));
         Ok(driver)
     }
 
@@ -83,6 +92,10 @@ impl Dialect for MySqlDriver {
     fn placeholder(&self, _index: usize) -> String {
         "?".into()
     }
+
+    fn syntax(&self) -> Syntax {
+        Syntax::MySql
+    }
 }
 
 #[async_trait]
@@ -117,30 +130,7 @@ impl Driver for MySqlDriver {
     }
 
     async fn columns(&self, database: &str, table: &str) -> Result<Vec<ColumnInfo>> {
-        let rows: Vec<Row> = self
-            .conn(None)
-            .await?
-            .exec(
-                "SELECT COLUMN_NAME, COLUMN_TYPE, IS_NULLABLE, COLUMN_KEY, COLUMN_DEFAULT, EXTRA \
-                 FROM information_schema.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
-                 ORDER BY ORDINAL_POSITION",
-                (database, table),
-            )
-            .await?;
-        Ok(rows
-            .into_iter()
-            .map(|r| {
-                let mut v = r.unwrap().into_iter();
-                ColumnInfo {
-                    name: string(&mut v),
-                    column_type: string(&mut v),
-                    nullable: string(&mut v) == "YES",
-                    primary_key: string(&mut v) == "PRI",
-                    default: optional_string(&mut v),
-                    extra: string(&mut v),
-                }
-            })
-            .collect())
+        self.read_columns(database, table).await
     }
 
     async fn table_data(&self, query: &TableQuery) -> Result<TablePage> {
@@ -184,6 +174,7 @@ impl Driver for MySqlDriver {
             query.offset
         );
         let count = format!("SELECT COUNT(*) FROM {table}{filter}");
+        let logged = select.clone();
 
         let params = if params.is_empty() {
             Params::Empty
@@ -203,7 +194,11 @@ impl Driver for MySqlDriver {
             let total: Option<u64> = conn.exec_first(count, count_params).await?;
             Ok::<_, Error>(total.unwrap_or(0))
         };
-        let (data, total) = tokio::try_join!(data, total)?;
+        let started = Instant::now();
+        let outcome = tokio::try_join!(data, total);
+        let error = outcome.as_ref().err().map(Error::to_string);
+        log::record(&logged, started.elapsed(), error);
+        let (data, total) = outcome?;
         Ok(TablePage { data, total })
     }
 
@@ -211,36 +206,30 @@ impl Driver for MySqlDriver {
         &self,
         database: Option<&str>,
         statements: &[String],
+        cancel: &CancelHandle,
     ) -> Result<Vec<StatementRun>> {
         let mut conn = self.conn(database).await?;
+        cancel.set(Some(Cancellation::Server(conn.id().into())));
         let mut runs = Vec::new();
         for sql in statements {
             let started = Instant::now();
             let mut outputs = Vec::new();
             let outcome = run(&mut conn, sql, &mut outputs).await.map(|()| outputs);
+            let duration = started.elapsed();
+            log::record(sql, duration, outcome.as_ref().err().map(Error::to_string));
             let failed = outcome.is_err();
-            runs.push(StatementRun {
-                duration: started.elapsed(),
-                outcome,
-            });
+            runs.push(StatementRun { duration, outcome });
             if failed {
                 break;
             }
         }
+        cancel.set(None);
         Ok(runs)
     }
 
     async fn apply_row_edit(&self, database: &str, table: &str, edit: &RowEdit) -> Result<u64> {
         let built = build_row_edit(self, &self.qualified(database, table), edit)?;
-        let params: Vec<mysql_async::Value> = built
-            .params
-            .into_iter()
-            .map(|v| match v {
-                Value::Null => mysql_async::Value::NULL,
-                Value::Text(s) => mysql_async::Value::Bytes(s.into_boxed_bytes().into_vec()),
-                Value::Binary(b) => mysql_async::Value::Bytes(b.into_vec()),
-            })
-            .collect();
+        let params: Vec<mysql_async::Value> = built.params.into_iter().map(parameter).collect();
         let mut conn = self.conn(None).await?;
         let params = if params.is_empty() {
             Params::Empty
@@ -278,8 +267,19 @@ async fn run(conn: &mut Conn, sql: &str, outputs: &mut Vec<QueryOutput>) -> Resu
     loop {
         match result.columns() {
             Some(columns) if !columns.is_empty() => {
-                let rows: Vec<Row> = result.collect().await?;
-                outputs.push(QueryOutput::Rows(to_rows(&columns, rows)));
+                let mut rows: Vec<Row> = Vec::new();
+                let mut truncated = false;
+                // The rest is still read, to leave the connection usable.
+                while let Some(row) = result.next().await? {
+                    if rows.len() < MAX_RESULT_ROWS {
+                        rows.push(row);
+                    } else {
+                        truncated = true;
+                    }
+                }
+                let mut kept = to_rows(&columns, rows);
+                kept.truncated = truncated;
+                outputs.push(QueryOutput::Rows(kept));
             }
             _ => {
                 outputs.push(QueryOutput::Done {
@@ -295,6 +295,14 @@ async fn run(conn: &mut Conn, sql: &str, outputs: &mut Vec<QueryOutput>) -> Resu
     }
     result.drop_result().await?;
     Ok(())
+}
+
+fn parameter(value: Value) -> mysql_async::Value {
+    match value {
+        Value::Null => mysql_async::Value::NULL,
+        Value::Text(s) => mysql_async::Value::Bytes(s.into_boxed_bytes().into_vec()),
+        Value::Binary(b) => mysql_async::Value::Bytes(b.into_vec()),
+    }
 }
 
 fn is_binary(column: &Column) -> bool {
@@ -319,6 +327,7 @@ fn to_rows(columns: &[Column], rows: Vec<Row>) -> Rows {
     let binary: Vec<bool> = columns.iter().map(is_binary).collect();
     Rows {
         columns: columns.iter().map(|c| c.name_str().into_owned()).collect(),
+        truncated: false,
         rows: rows
             .into_iter()
             .map(|row| {

@@ -29,6 +29,12 @@ data.next: { en: Next, es: Siguiente, ca: Següent, fr: Suivant }
 data.range: { en: "%{from}–%{to} of %{total}", es: "%{from}–%{to} de %{total}", ca: "%{from}–%{to} de %{total}", fr: "%{from}–%{to} sur %{total}" }
 data.no_key: { en: This table has no primary key and cannot be edited, es: Esta tabla no tiene clave primaria y no se puede editar, ca: Aquesta taula no té clau primària i no es pot editar, fr: Cette table n'a pas de clé primaire et ne peut pas être modifiée }
 data.binary: { en: Binary values cannot be edited, es: Los valores binarios no se pueden editar, ca: Els valors binaris no es poden editar, fr: Les valeurs binaires ne sont pas modifiables }
+filter.add: { en: + Add filter, es: + Añadir filtro, ca: + Afegir filtre, fr: + Ajouter un filtre }
+filter.value: { en: Value…, es: Valor…, ca: Valor…, fr: Valeur… }
+cell.copy: { en: Copy value, es: Copiar valor, ca: Copiar valor, fr: Copier la valeur }
+cell.paste: { en: Paste, es: Pegar, ca: Enganxar, fr: Coller }
+cell.edit: { en: Edit…, es: Editar…, ca: Editar…, fr: Modifier… }
+edit.dont_ask: { en: Don't ask again this session, es: No volver a preguntar en esta sesión, ca: No tornar a preguntar en aquesta sessió, fr: Ne plus demander pendant cette session }
 edit.save_value: { en: Save as value, es: Guardar como valor, ca: Desar com a valor, fr: Enregistrer la valeur }
 edit.save_expr: { en: Save as SQL expression, es: Guardar como expresión SQL, ca: Desar com a expressió SQL, fr: Enregistrer comme expression SQL }
 edit.set_null: { en: Set NULL, es: Poner NULL, ca: Posar NULL, fr: Mettre NULL }
@@ -54,3 +60,85 @@ history.search: { en: Search history, es: Buscar en el historial, ca: Cercar a l
 history.clear: { en: Clear, es: Vaciar, ca: Buidar, fr: Vider }
 history.confirm_clear: { en: Delete the whole query history?, es: "¿Borrar todo el historial de consultas?", ca: Esborrar tot l'historial de consultes?, fr: "Supprimer tout l'historique des requêtes ?" }
 history.empty: { en: No queries yet, es: Todavía no hay consultas, ca: Encara no hi ha consultes, fr: Aucune requête pour l'instant }
+app.structure: { en: Structure, es: Estructura, ca: Estructura, fr: Structure }
+app.processes: { en: Processes, es: Procesos, ca: Processos, fr: Processus }
+app.variables: { en: Variables, es: Variables, ca: Variables, fr: Variables }
+sidebar.search_db: { en: Filter databases, es: Filtrar bases de datos, ca: Filtrar bases de dades, fr: Filtrer les bases }
+sidebar.search_table: { en: Filter tables, es: Filtrar tablas, ca: Filtrar taules, fr: Filtrer les tables }
+data.add_row: { en: Add row, es: Añadir fila, ca: Afegir fila, fr: Ajouter une ligne }
+data.insert: { en: Insert, es: Insertar, ca: Inserir, fr: Insérer }
+data.import: { en: Import CSV, es: Importar CSV, ca: Importar CSV, fr: Importer un CSV }
+data.export: { en: Export, es: Exportar, ca: Exportar, fr: Exporter }
+data.export_csv_page: { en: "CSV, this page", es: "CSV, esta página", ca: "CSV, aquesta pàgina", fr: "CSV, cette page" }
+data.export_csv_all: { en: "CSV, all matching rows", es: "CSV, todas las filas filtradas", ca: "CSV, totes les files filtrades", fr: "CSV, toutes les lignes filtrées" }
+data.export_sql: { en: "SQL, all matching rows", es: "SQL, todas las filas filtradas", ca: "SQL, totes les files filtrades", fr: "SQL, toutes les lignes filtrées" }
+data.exported: { en: "%{count} rows exported", es: "%{count} filas exportadas", ca: "%{count} files exportades", fr: "%{count} lignes exportées" }
+import.title: { en: Import CSV, es: Importar CSV, ca: Importar CSV, fr: Importer un CSV }
+import.skip: { en: (skip), es: (omitir), ca: (ometre), fr: (ignorer) }
+import.run: { en: Import, es: Importar, ca: Importar, fr: Importer }
+import.invalid: { en: Pick at least one column and no column twice, es: Elige al menos una columna y ninguna dos veces, ca: Tria almenys una columna i cap dues vegades, fr: Choisissez au moins une colonne et aucune deux fois }
+import.done: { en: "%{count} rows imported", es: "%{count} filas importadas", ca: "%{count} files importades", fr: "%{count} lignes importées" }
+schema.columns: { en: Columns, es: Columnas, ca: Columnes, fr: Colonnes }
+schema.indexes: { en: Indexes, es: Índices, ca: Índexs, fr: Index }
+schema.foreign_keys: { en: Foreign keys, es: Claves foráneas, ca: Claus foranes, fr: Clés étrangères }
+schema.definition: { en: SQL, es: SQL, ca: SQL, fr: SQL }
+schema.add_column: { en: Add column, es: Añadir columna, ca: Afegir columna, fr: Ajouter une colonne }
+schema.edit_column: { en: Edit column, es: Editar columna, ca: Editar columna, fr: Modifier la colonne }
+schema.add_index: { en: Add index, es: Añadir índice, ca: Afegir índex, fr: Ajouter un index }
+schema.add_foreign_key: { en: Add foreign key, es: Añadir clave foránea, ca: Afegir clau forana, fr: Ajouter une clé étrangère }
+schema.drop: { en: Drop, es: Eliminar, ca: Eliminar, fr: Supprimer }
+schema.copy: { en: Copy, es: Copiar, ca: Copiar, fr: Copier }
+schema.name: { en: Name, es: Nombre, ca: Nom, fr: Nom }
+schema.type: { en: Type, es: Tipo, ca: Tipus, fr: Type }
+schema.nullable: { en: "NULL", es: "NULL", ca: "NULL", fr: "NULL" }
+schema.default: { en: Default, es: Por defecto, ca: Per defecte, fr: Par défaut }
+schema.default_expression: { en: "Default (SQL expression, e.g. 'text', 0 or NULL)", es: "Por defecto (expresión SQL, p. ej. 'texto', 0 o NULL)", ca: "Per defecte (expressió SQL, p. ex. 'text', 0 o NULL)", fr: "Par défaut (expression SQL, ex. 'texte', 0 ou NULL)" }
+schema.extra: { en: Extra, es: Extra, ca: Extra, fr: Extra }
+schema.comment: { en: Comment, es: Comentario, ca: Comentari, fr: Commentaire }
+schema.collation: { en: Collation, es: Cotejamiento, ca: Col·lació, fr: Interclassement }
+schema.actions: { en: "", es: "", ca: "", fr: "" }
+schema.generated: { en: Generated as (expression), es: Generada como (expresión), ca: Generada com (expressió), fr: Générée comme (expression) }
+schema.position: { en: Position, es: Posición, ca: Posició, fr: Position }
+schema.position_keep: { en: No change / at the end, es: Sin cambios / al final, ca: Sense canvis / al final, fr: Inchangée / à la fin }
+schema.position_first: { en: First, es: La primera, ca: La primera, fr: En premier }
+schema.position_after: { en: "After %{column}", es: "Después de %{column}", ca: "Després de %{column}", fr: "Après %{column}" }
+schema.referenced_table: { en: Referenced table, es: Tabla referenciada, ca: Taula referenciada, fr: Table référencée }
+schema.referenced_columns: { en: "Referenced columns (comma-separated)", es: "Columnas referenciadas (separadas por comas)", ca: "Columnes referenciades (separades per comes)", fr: "Colonnes référencées (séparées par des virgules)" }
+schema.on_update: { en: On update, es: Al actualizar, ca: En actualitzar, fr: À la mise à jour }
+schema.on_delete: { en: On delete, es: Al eliminar, ca: En eliminar, fr: À la suppression }
+server.not_connected: { en: Connect to a server first, es: Conéctate primero a un servidor, ca: Connecta't primer a un servidor, fr: Connectez-vous d'abord à un serveur }
+server.kill: { en: Kill process, es: Matar proceso, ca: Matar procés, fr: Arrêter le processus }
+server.confirm_kill: { en: "Kill process %{id}?", es: "¿Matar el proceso %{id}?", ca: "Matar el procés %{id}?", fr: "Arrêter le processus %{id} ?" }
+server.auto_refresh: { en: Auto refresh, es: Actualización automática, ca: Actualització automàtica, fr: Actualisation auto }
+server.variables: { en: Variables, es: Variables, ca: Variables, fr: Variables }
+server.status: { en: Status, es: Estado, ca: Estat, fr: État }
+server.search: { en: Search, es: Buscar, ca: Cercar, fr: Rechercher }
+query.explain: { en: Explain, es: Explicar, ca: Explicar, fr: Expliquer }
+query.cancel: { en: Stop, es: Detener, ca: Aturar, fr: Arrêter }
+query.truncated: { en: "Only the first %{count} rows are kept", es: "Solo se conservan las primeras %{count} filas", ca: "Només es conserven les primeres %{count} files", fr: "Seules les %{count} premières lignes sont conservées" }
+snippets.title: { en: Snippets, es: Fragmentos, ca: Fragments, fr: Extraits }
+snippets.save: { en: Save current query, es: Guardar consulta actual, ca: Desar la consulta actual, fr: Enregistrer la requête }
+snippets.name: { en: Snippet name, es: Nombre del fragmento, ca: Nom del fragment, fr: Nom de l'extrait }
+snippets.delete: { en: Delete, es: Eliminar, ca: Eliminar, fr: Supprimer }
+snippets.confirm_delete: { en: "Delete “%{name}”?", es: "¿Eliminar «%{name}»?", ca: "Eliminar «%{name}»?", fr: "Supprimer « %{name} » ?" }
+snippets.empty: { en: No snippets yet, es: Todavía no hay fragmentos, ca: Encara no hi ha fragments, fr: Aucun extrait pour l'instant }
+log.title: { en: Log, es: Registro, ca: Registre, fr: Journal }
+settings.title: { en: Settings, es: Ajustes, ca: Configuració, fr: Réglages }
+settings.language: { en: Language, es: Idioma, ca: Idioma, fr: Langue }
+settings.theme: { en: Theme, es: Tema, ca: Tema, fr: Thème }
+settings.theme_system: { en: System, es: Sistema, ca: Sistema, fr: Système }
+settings.theme_light: { en: Light, es: Claro, ca: Clar, fr: Clair }
+settings.theme_dark: { en: Dark, es: Oscuro, ca: Fosc, fr: Sombre }
+settings.density: { en: Sidebar density, es: Densidad de la barra lateral, ca: Densitat de la barra lateral, fr: Densité de la barre latérale }
+settings.density_standard: { en: Standard, es: Normal, ca: Normal, fr: Standard }
+settings.density_compact: { en: Compact, es: Compacta, ca: Compacta, fr: Compacte }
+settings.hotkeys: { en: Keyboard shortcuts, es: Atajos de teclado, ca: Dreceres de teclat, fr: Raccourcis clavier }
+settings.execute_all: { en: Run all, es: Ejecutar todo, ca: Executar tot, fr: Tout exécuter }
+settings.execute_statement: { en: Run statement, es: Ejecutar sentencia, ca: Executar sentència, fr: Exécuter l'instruction }
+settings.new_tab: { en: New tab, es: Nueva pestaña, ca: Nova pestanya, fr: Nouvel onglet }
+settings.close_tab: { en: Close tab, es: Cerrar pestaña, ca: Tancar pestanya, fr: Fermer l'onglet }
+settings.invalid_hotkey: { en: Every shortcut must be a valid and different key combination, es: Cada atajo debe ser una combinación de teclas válida y distinta, ca: Cada drecera ha de ser una combinació de tecles vàlida i diferent, fr: Chaque raccourci doit être une combinaison valide et différente }
+conn.database: { en: "Database (optional)", es: "Base de datos (opcional)", ca: "Base de dades (opcional)", fr: "Base de données (facultative)" }
+conn.file: { en: Database file, es: Fichero de base de datos, ca: Fitxer de base de dades, fr: Fichier de base de données }
+conn.browse: { en: Browse…, es: Examinar…, ca: Examinar…, fr: Parcourir… }
+conn.invalid_file: { en: Name and database file are required, es: El nombre y el fichero son obligatorios, ca: El nom i el fitxer són obligatoris, fr: Le nom et le fichier sont requis }

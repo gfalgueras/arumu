@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- WiX 5; built by packaging/package.py. The UpgradeCode never changes. -->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Arumu" Manufacturer="Arumu" Version="$(Version)" Scope="perMachine"
+           UpgradeCode="7B3C1E52-6A4D-4F0B-9C2E-5D8A1F3B9E47">
+    <MajorUpgrade DowngradeErrorMessage="A newer version of Arumu is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="arumu.ico" SourceFile="$(Icon)" />
+    <Property Id="ARPPRODUCTICON" Value="arumu.ico" />
+
+    <StandardDirectory Id="ProgramMenuFolder" />
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Arumu">
+        <Component>
+          <File Id="arumu.exe" Name="arumu.exe" Source="$(Binary)">
+            <Shortcut Id="StartMenu" Directory="ProgramMenuFolder" Name="Arumu"
+                      Icon="arumu.ico" Advertise="yes" />
+          </File>
+        </Component>
+      </Directory>
+    </StandardDirectory>
+  </Package>
+</Wix>

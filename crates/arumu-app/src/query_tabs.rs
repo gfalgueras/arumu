@@ -1,4 +1,5 @@
-//! The tab bar: table data, then any number of query tabs, kept in `state.json`.
+//! The tab bar: the table's data and structure, the server views, then any
+//! number of query tabs, kept in `state.json`.
 
 use std::time::Duration;
 
@@ -12,14 +13,18 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::{Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 
-use crate::history_panel::Picked;
-use crate::query_view::{QueryEvent, QueryView};
+use crate::query_view::{QueryEvent, QueryView, Shared};
 use crate::tr;
-use crate::workspace::Workspace;
+use crate::workspace::{Panel, View, Workspace};
 
-/// `activeTab` when the table data is shown.
-const DATA: &str = "data";
 const SAVE_DELAY: Duration = Duration::from_secs(1);
+/// The views before the query tabs, with their `activeTab` in `state.json`.
+const FIXED: [(View, &str, &str); 4] = [
+    (View::Data, "data", "app.data"),
+    (View::Structure, "schema", "app.structure"),
+    (View::Processes, "processes", "app.processes"),
+    (View::Variables, "variables", "app.variables"),
+];
 
 pub(crate) struct QueryTab {
     pub(crate) id: String,
@@ -36,8 +41,16 @@ impl Workspace {
                 for tab in saved.query_tabs {
                     self.push_tab(tab, window, cx);
                 }
+                let fixed = FIXED
+                    .iter()
+                    .find(|(_, name, _)| *name == saved.active_tab)
+                    .map(|(view, _, _)| view.clone());
                 let exists = self.tabs.iter().any(|t| t.id == saved.active_tab);
-                self.active = exists.then_some(saved.active_tab);
+                self.view = match fixed {
+                    Some(view) => view,
+                    None if exists => View::Query(saved.active_tab),
+                    None => View::Data,
+                };
             }
             Ok(None) => self.add_tab(window, cx),
             Err(error) => {
@@ -45,33 +58,31 @@ impl Workspace {
                 self.add_tab(window, cx);
             }
         }
-        let history = self.history.clone();
-        let subscription =
-            cx.subscribe_in(&history, window, |this, _, picked: &Picked, window, cx| {
-                let Some(view) = this.active_view() else {
-                    return;
-                };
-                let sql = picked.0.clone();
-                view.update(cx, |view, cx| {
-                    view.editor
-                        .update(cx, |editor, cx| editor.set_value(sql, window, cx));
-                });
-                this.focus_active(window, cx);
-                this.schedule_save(cx);
-            });
-        self.subscriptions.push(subscription);
     }
 
     fn push_tab(&mut self, saved: SavedTab, window: &mut Window, cx: &mut Context<Self>) {
-        let (storage, target) = (self.storage.clone(), self.target.clone());
-        let view = cx.new(|cx| QueryView::new(storage, saved.query, target, window, cx));
-        let subscription = cx.subscribe(&view, |this, _, event: &QueryEvent, cx| match event {
-            QueryEvent::Edited => this.schedule_save(cx),
-            QueryEvent::Ran if this.show_history => {
-                this.history.update(cx, |history, cx| history.reload(cx));
-            }
-            QueryEvent::Ran => {}
-        });
+        let shared = Shared {
+            storage: self.storage.clone(),
+            target: self.target.clone(),
+            schema: self.schema.clone(),
+            split: self.editor_split.clone(),
+            editor_height: self.editor_height,
+        };
+        let view = cx.new(|cx| QueryView::new(shared, saved.query, window, cx));
+        let subscription = cx.subscribe_in(
+            &view,
+            window,
+            |this, _, event: &QueryEvent, window, cx| match event {
+                QueryEvent::Edited => this.schedule_save(cx),
+                QueryEvent::Ran => {
+                    if this.panel == Some(Panel::History) {
+                        this.history.update(cx, |history, cx| history.reload(cx));
+                    }
+                    // The script may have created or altered tables.
+                    this.load_schema(window, cx);
+                }
+            },
+        );
         self.tabs.push(QueryTab {
             id: saved.id,
             name: saved.name.into(),
@@ -81,7 +92,9 @@ impl Workspace {
     }
 
     pub(crate) fn active_view(&self) -> Option<Entity<QueryView>> {
-        let id = self.active.as_ref()?;
+        let View::Query(id) = &self.view else {
+            return None;
+        };
         self.tabs
             .iter()
             .find(|t| &t.id == id)
@@ -97,14 +110,9 @@ impl Workspace {
         window.focus(&handle, cx);
     }
 
-    /// `None` shows the table data.
-    pub(crate) fn activate(
-        &mut self,
-        id: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        self.active = id;
+    pub(crate) fn activate(&mut self, view: View, window: &mut Window, cx: &mut Context<Self>) {
+        self.view = view;
+        self.refresh_view(window, cx);
         self.focus_active(window, cx);
         self.schedule_save(cx);
         cx.notify();
@@ -132,7 +140,7 @@ impl Workspace {
             query: String::new(),
         };
         self.push_tab(saved, window, cx);
-        self.activate(Some(id.to_string()), window, cx);
+        self.activate(View::Query(id.to_string()), window, cx);
     }
 
     pub(crate) fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -140,8 +148,11 @@ impl Workspace {
             return;
         };
         self.tabs.remove(index);
-        if self.active.as_deref() == Some(id) {
-            let neighbour = self.tabs.get(index.saturating_sub(1)).map(|t| t.id.clone());
+        if self.view == View::Query(id.to_owned()) {
+            let neighbour = self
+                .tabs
+                .get(index.saturating_sub(1))
+                .map_or(View::Data, |t| View::Query(t.id.clone()));
             self.activate(neighbour, window, cx);
         } else {
             self.schedule_save(cx);
@@ -198,31 +209,24 @@ impl Workspace {
         });
     }
 
-    pub(crate) fn toggle_history(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.show_history = !self.show_history || self.active.is_none();
-        if self.show_history {
-            self.history.update(cx, |history, cx| history.reload(cx));
-            // The history sits beside a query, so there has to be one in view.
-            if self.active.is_none() {
-                match self.tabs.first().map(|t| t.id.clone()) {
-                    Some(id) => self.activate(Some(id), window, cx),
-                    None => self.add_tab(window, cx),
-                }
-            }
-        }
-        cx.notify();
-    }
-
     /// Saves once typing pauses; a newer change replaces the pending save.
     pub(crate) fn schedule_save(&mut self, cx: &mut Context<Self>) {
         self.pending_save = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_DELAY).await;
-            let _ = this.update(cx, |this, cx| this.save_tabs(cx));
+            let _ = this.update(cx, |this, cx| this.save_state(cx));
         }));
     }
 
-    pub(crate) fn save_tabs(&mut self, cx: &mut Context<Self>) {
-        let state = TabState {
+    /// Writes the tabs and what is open to `state.json`.
+    pub(crate) fn save_state(&mut self, cx: &mut Context<Self>) {
+        let active_tab = match &self.view {
+            View::Query(id) => id.clone(),
+            view => FIXED
+                .iter()
+                .find(|(fixed, _, _)| fixed == view)
+                .map_or_else(|| "data".into(), |(_, name, _)| (*name).to_owned()),
+        };
+        let tabs = TabState {
             query_tabs: self
                 .tabs
                 .iter()
@@ -232,49 +236,85 @@ impl Workspace {
                     query: tab.view.read(cx).sql(cx),
                 })
                 .collect(),
-            active_tab: self.active.clone().unwrap_or_else(|| DATA.into()),
+            active_tab,
         };
-        if let Err(error) = self.storage.save_tabs(&state) {
+        let saved = self
+            .storage
+            .save_tabs(&tabs)
+            .and_then(|()| self.storage.save_session(&self.session_state(cx)));
+        if let Err(error) = saved {
             self.error = Some(format!("state.json: {error}").into());
             cx.notify();
         }
     }
 
     pub(crate) fn render_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
-        let selected = self
-            .active
-            .as_ref()
-            .and_then(|id| self.tabs.iter().position(|t| &t.id == id))
-            .map_or(0, |index| index + 1);
-        let data = Tab::new()
-            .label(tr("app.data"))
-            .on_click(cx.listener(|this, _, window, cx| this.activate(None, window, cx)));
-        let queries = self.tabs.iter().enumerate().map(|(index, tab)| {
-            let (id, closed) = (tab.id.clone(), tab.id.clone());
-            Tab::new()
-                .label(tab.name.clone())
-                .suffix(
-                    Button::new(("close-tab", index))
-                        .ghost()
-                        .xsmall()
-                        .label("✕")
-                        .tooltip(tr("tabs.close"))
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.close_tab(&closed, window, cx)
-                        })),
+        let selected = match &self.view {
+            View::Query(id) => self
+                .tabs
+                .iter()
+                .position(|t| &t.id == id)
+                .map_or(0, |index| index + FIXED.len()),
+            view => FIXED
+                .iter()
+                .position(|(fixed, _, _)| fixed == view)
+                .unwrap_or(0),
+        };
+        let fixed: Vec<Tab> = FIXED
+            .iter()
+            .map(|(view, _, label)| {
+                let view = view.clone();
+                Tab::new().label(tr(label)).on_click(
+                    cx.listener(move |this, _, window, cx| this.activate(view.clone(), window, cx)),
                 )
-                .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                    if event.click_count() == 2 {
-                        this.open_rename(id.clone(), window, cx)
-                    } else {
-                        this.activate(Some(id.clone()), window, cx)
-                    }
-                }))
+            })
+            .collect();
+        let queries: Vec<Tab> = self
+            .tabs
+            .iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                let (id, closed) = (tab.id.clone(), tab.id.clone());
+                Tab::new()
+                    .label(tab.name.clone())
+                    .suffix(
+                        Button::new(("close-tab", index))
+                            .ghost()
+                            .xsmall()
+                            .label("✕")
+                            .tooltip(tr("tabs.close"))
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                cx.stop_propagation();
+                                this.close_tab(&closed, window, cx)
+                            })),
+                    )
+                    .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
+                        if event.click_count() == 2 {
+                            this.open_rename(id.clone(), window, cx)
+                        } else {
+                            this.activate(View::Query(id.clone()), window, cx)
+                        }
+                    }))
+            })
+            .collect();
+        let panels = [
+            (Panel::History, "history", "history.title"),
+            (Panel::Snippets, "snippets", "snippets.title"),
+            (Panel::Log, "log", "log.title"),
+        ]
+        .map(|(panel, id, label)| {
+            Button::new(id)
+                .ghost()
+                .small()
+                .label(tr(label))
+                .selected(self.panel == Some(panel))
+                .on_click(
+                    cx.listener(move |this, _, window, cx| this.toggle_panel(panel, window, cx)),
+                )
         });
         TabBar::new("main-tabs")
             .selected_index(selected)
-            .child(data)
+            .children(fixed)
             .children(queries)
             .suffix(
                 h_flex()
@@ -288,16 +328,7 @@ impl Workspace {
                             .tooltip(tr("tabs.new"))
                             .on_click(cx.listener(|this, _, window, cx| this.add_tab(window, cx))),
                     )
-                    .child(
-                        Button::new("history")
-                            .ghost()
-                            .small()
-                            .label(tr("history.title"))
-                            .selected(self.show_history && self.active.is_some())
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.toggle_history(window, cx)),
-                            ),
-                    ),
+                    .children(panels),
             )
     }
 }

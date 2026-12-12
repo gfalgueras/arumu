@@ -1,29 +1,31 @@
 //! The SQL editor and its results.
 
+use std::rc::Rc;
 use std::sync::Arc;
 
-use arumu_core::mysql::MySqlDriver;
-use arumu_core::sql::{split_statements, statement_at};
+use arumu_core::sql::{Syntax, split_statements, statement_at};
 use arumu_core::storage::{HistoryEntry, Storage};
-use arumu_core::{Driver as _, QueryOutput, StatementRun};
+use arumu_core::{CancelHandle, Connection, QueryOutput, StatementRun};
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Editor, EditorState, InputEvent};
-use gpui_component::notification::Notification;
+use gpui_component::resizable::{ResizableState, resizable_panel, v_resizable};
 use gpui_component::tab::{Tab, TabBar};
-use gpui_component::table::{DataTable, TableState};
-use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
+use gpui_component::table::TableState;
+use gpui_component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 
+use crate::completion::{Schema, SqlCompletions};
 use crate::grid::Grid;
+use crate::ui::{notify_error, striped_table};
 use crate::{RunAll, RunStatement, backend, tr};
 
 /// Where queries run; follows the sidebar selection and is shared by all tabs.
 #[derive(Clone)]
 pub struct Target {
-    pub driver: Arc<MySqlDriver>,
+    pub driver: Connection,
     pub connection: String,
     pub database: Option<String>,
 }
@@ -43,23 +45,35 @@ pub struct QueryView {
     pub(crate) messages: Vec<SharedString>,
     pub(crate) error: Option<SharedString>,
     pub(crate) running: bool,
+    /// Set while a script runs.
+    cancel: Option<(Connection, Arc<CancelHandle>)>,
+    /// Sizes of the editor and the results, shared by all tabs.
+    split: Entity<ResizableState>,
+    editor_height: f32,
     _subscription: Subscription,
+}
+
+/// What the workspace gives every query tab.
+pub struct Shared {
+    pub storage: Storage,
+    pub target: Option<Target>,
+    pub schema: Schema,
+    pub split: Entity<ResizableState>,
+    pub editor_height: f32,
 }
 
 impl EventEmitter<QueryEvent> for QueryView {}
 
 impl QueryView {
-    pub fn new(
-        storage: Storage,
-        sql: String,
-        target: Option<Target>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    pub fn new(shared: Shared, sql: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let editor = cx.new(|cx| {
             EditorState::new(window, cx)
                 .language("sql")
                 .default_value(sql)
+        });
+        let completions = Rc::new(SqlCompletions(shared.schema));
+        editor.update(cx, |editor, _| {
+            editor.lsp_mut().completion_provider = Some(completions)
         });
         let subscription = cx.subscribe(&editor, |_, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
@@ -67,14 +81,17 @@ impl QueryView {
             }
         });
         QueryView {
-            storage,
+            storage: shared.storage,
             editor,
-            target,
+            target: shared.target,
             results: Vec::new(),
             active: 0,
             messages: Vec::new(),
             error: None,
             running: false,
+            cancel: None,
+            split: shared.split,
+            editor_height: shared.editor_height,
             _subscription: subscription,
         }
     }
@@ -88,7 +105,15 @@ impl QueryView {
         self.editor.read(cx).value().to_string()
     }
 
+    /// How the server being queried splits statements.
+    fn syntax(&self) -> Syntax {
+        self.target
+            .as_ref()
+            .map_or(Syntax::MySql, |t| t.driver.syntax())
+    }
+
     pub(crate) fn run_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let syntax = self.syntax();
         let editor = self.editor.read(cx);
         let selection = editor.selected_value();
         let sql = if selection.trim().is_empty() {
@@ -96,21 +121,65 @@ impl QueryView {
         } else {
             selection
         };
-        let statements = split_statements(&sql)
+        let statements = split_statements(&sql, syntax)
             .into_iter()
             .map(str::to_owned)
             .collect();
-        self.run(statements, window, cx);
+        self.run(statements, true, window, cx);
+    }
+
+    /// Shows the plan of the selection's first statement, or of the one at the
+    /// cursor. Not recorded in the history.
+    pub(crate) fn explain(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let syntax = self.syntax();
+        let editor = self.editor.read(cx);
+        let selection = editor.selected_value();
+        let sql = editor.value();
+        let statement = if selection.trim().is_empty() {
+            statement_at(&sql, editor.cursor(), syntax).map(str::to_owned)
+        } else {
+            split_statements(&selection, syntax)
+                .first()
+                .map(|s| (*s).to_owned())
+        };
+        // SQLite's plain EXPLAIN lists bytecode, not the plan.
+        let explain = if syntax == Syntax::Sqlite {
+            "EXPLAIN QUERY PLAN"
+        } else {
+            "EXPLAIN"
+        };
+        let statements = statement.map(|s| format!("{explain} {s}"));
+        self.run(statements.into_iter().collect(), false, window, cx);
+    }
+
+    pub(crate) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((driver, handle)) = self.cancel.clone() else {
+            return;
+        };
+        cx.spawn_in(window, async move |_, cx| {
+            let result = backend::run(async move { driver.cancel(&handle).await }).await;
+            if let Err(error) = result {
+                let _ = cx.update(|window, cx| notify_error(window, cx, error));
+            }
+        })
+        .detach();
     }
 
     fn run_statement(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let syntax = self.syntax();
         let editor = self.editor.read(cx);
         let sql = editor.value();
-        let statement = statement_at(&sql, editor.cursor()).map(str::to_owned);
-        self.run(statement.into_iter().collect(), window, cx);
+        let statement = statement_at(&sql, editor.cursor(), syntax).map(str::to_owned);
+        self.run(statement.into_iter().collect(), true, window, cx);
     }
 
-    fn run(&mut self, statements: Vec<String>, window: &mut Window, cx: &mut Context<Self>) {
+    fn run(
+        &mut self,
+        statements: Vec<String>,
+        record: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(target) = self.target.clone() else {
             return;
         };
@@ -118,6 +187,8 @@ impl QueryView {
             return;
         }
         let storage = self.storage.clone();
+        let handle = Arc::new(CancelHandle::default());
+        self.cancel = Some((target.driver.clone(), handle.clone()));
         self.running = true;
         self.error = None;
         cx.notify();
@@ -126,7 +197,13 @@ impl QueryView {
             // History is written here so that closing the tab does not lose it.
             let response = backend::run(async move {
                 let database = target.database.as_deref();
-                let runs = target.driver.execute(database, &statements).await?;
+                let runs = target
+                    .driver
+                    .execute(database, &statements, &handle)
+                    .await?;
+                if !record {
+                    return Ok((runs, None));
+                }
                 let entries =
                     HistoryEntry::for_runs(&statements, &runs, &target.connection, database);
                 Ok((runs, storage.add_history(entries).err()))
@@ -134,12 +211,13 @@ impl QueryView {
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 this.running = false;
+                this.cancel = None;
                 match response {
                     Ok((runs, history_error)) => {
                         this.show(runs, window, cx);
                         if let Some(error) = history_error {
                             let message = format!("query_history.json: {error}");
-                            window.push_notification(Notification::error(message), cx);
+                            notify_error(window, cx, message);
                         }
                         cx.emit(QueryEvent::Ran);
                     }
@@ -169,6 +247,10 @@ impl QueryView {
                 let message = match output {
                     QueryOutput::Rows(rows) => {
                         let count = rows.rows.len();
+                        if rows.truncated {
+                            let message = rust_i18n::t!("query.truncated", count = count);
+                            self.messages.push(message.to_string().into());
+                        }
                         let mut grid = Grid::default();
                         grid.set(rows, None);
                         self.results
@@ -186,7 +268,7 @@ impl QueryView {
 }
 
 impl Render for QueryView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let disabled = self.target.is_none() || self.running;
         let label = self.target.as_ref().map(|t| match &t.database {
             Some(database) => SharedString::from(format!("{} · {database}", t.connection)),
@@ -210,6 +292,36 @@ impl Render for QueryView {
                     Tab::new().label(rust_i18n::t!("query.result", number = number).to_string())
                 }))
         });
+
+        let editor = div()
+            .size_full()
+            .px_2()
+            .child(Editor::new(&self.editor).h_full());
+        let results = v_flex()
+            .size_full()
+            .children(
+                self.error
+                    .clone()
+                    .map(|error| div().p_2().text_color(cx.theme().danger).child(error)),
+            )
+            .child(
+                h_flex()
+                    .px_2()
+                    .py_1()
+                    .gap_3()
+                    .flex_wrap()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .children(status.into_iter().map(|s| div().child(s))),
+            )
+            .children(tabs)
+            .child(
+                div().flex_1().min_h_0().children(
+                    self.results
+                        .get(self.active)
+                        .map(|grid| striped_table(grid, window, cx)),
+                ),
+            );
 
         v_flex()
             .size_full()
@@ -237,36 +349,27 @@ impl Render for QueryView {
                                 cx.listener(|this, _, window, cx| this.run_statement(window, cx)),
                             ),
                     )
+                    .child(
+                        Button::new("explain")
+                            .label(tr("query.explain"))
+                            .disabled(disabled)
+                            .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),
+                    )
+                    .children(self.running.then(|| {
+                        Button::new("cancel-query")
+                            .danger()
+                            .label(tr("query.cancel"))
+                            .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
+                    }))
                     .child(div().flex_1())
                     .children(label.map(|l| div().text_sm().child(l))),
             )
             .child(
-                div()
-                    .h(px(280.))
-                    .px_2()
-                    .child(Editor::new(&self.editor).h_full()),
-            )
-            .children(
-                self.error
-                    .clone()
-                    .map(|error| div().p_2().text_color(cx.theme().danger).child(error)),
-            )
-            .child(
-                h_flex()
-                    .px_2()
-                    .py_1()
-                    .gap_3()
-                    .flex_wrap()
-                    .text_sm()
-                    .text_color(cx.theme().muted_foreground)
-                    .children(status.into_iter().map(|s| div().child(s))),
-            )
-            .children(tabs)
-            .child(
-                div().flex_1().min_h_0().children(
-                    self.results
-                        .get(self.active)
-                        .map(|grid| DataTable::new(grid).stripe(true)),
+                div().flex_1().min_h_0().child(
+                    v_resizable("query-split")
+                        .with_state(&self.split)
+                        .child(resizable_panel().size(px(self.editor_height)).child(editor))
+                        .child(resizable_panel().child(results)),
                 ),
             )
     }
