@@ -4,6 +4,29 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Arumu is a desktop SQL manager (HeidiSQL-inspired): Electron + Vue 3 + TypeScript + Tailwind CSS v4, built with `electron-vite`, packaged with `electron-builder`, managed with `pnpm`.
 
+## Rust rewrite (branch `rust-rewrite`)
+
+The app is being rewritten in Rust + GPUI in `crates/`; new work goes there. The Electron app in `src/`, described below, is the reference to port from until parity. Decisions, status and pending work: [docs/rust-rewrite.md](docs/rust-rewrite.md), which should be updated as features land.
+
+**Use `scripts/dev` instead of raw cargo, MariaDB or registry commands.** It sets up the environment and prints only what matters; full output is in `.dev/last.log`.
+
+```bash
+scripts/dev check                  # fmt, clippy, i18n
+scripts/dev test [filter]          # starts a throwaway MariaDB for the server tests
+scripts/dev db seed | sql "…" | stop
+scripts/dev run -t 6               # smoke launch on throwaway data (no -t: stays open)
+scripts/dev api gpui-component -i TableState     # signatures; also: REGEX, -s FILE:A-B
+scripts/dev outline PATH…          # definitions with line numbers, instead of reading whole files
+scripts/dev crate NAME… | doctor | setup
+```
+
+- Keep `arumu-core` free of UI dependencies; database and keyring work runs on Tokio through `arumu-app/src/backend.rs`, never on the UI thread.
+- A script runs on one connection (`Driver::execute`), so transactions and session variables work.
+- `gpui` here is the `gpui-pre` snapshot that `gpui-component` pins. Check APIs against the sources in the Cargo registry, not documentation for official GPUI.
+- UI strings go through `tr()` / `t!`, with all four languages in `crates/arumu-app/locales/app.yml`.
+
+# Electron app
+
 ## Commands
 
 ```bash

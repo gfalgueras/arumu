@@ -1,0 +1,401 @@
+#!/usr/bin/env -S python3 -I
+"""Project tasks with terse output. Full logs go to .dev/last.log.
+
+  check                      fmt, clippy and i18n
+  test [filter]              tests, with a throwaway MariaDB
+  db start|stop|seed|sql Q   that MariaDB
+  run [-t SECS] [--real]     the app, on throwaway data unless --real
+  api CRATE [REGEX]          search a dependency (no REGEX: list files)
+  api CRATE -i NAME          signatures of a type, trait or fn
+  api CRATE -s FILE:A[-B]    lines of a file, without comments
+  outline PATH...            definitions with line numbers (rs, ts, vue)
+  crate NAME...              latest versions on crates.io
+  doctor | setup             check / install what is needed
+"""
+import json, os, re, shutil, subprocess, sys, time, urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEV = ROOT / ".dev"
+LOG = DEV / "last.log"
+DB = DEV / "mariadb"
+PORT = os.environ.get("ARUMU_DB_PORT", "33917")
+LANGS = ("en", "es", "ca", "fr")
+ALIASES = {"gpui": "gpui-pre", "gpui-platform": "gpui-pre-platform"}
+DEV_LIBS = ("xkbcommon", "xkbcommon-x11", "xcb", "fontconfig")
+
+
+def environment():
+    env = dict(os.environ)
+    local = DEV / "rust"
+    if not shutil.which("cargo") and (local / "cargo/bin/cargo").exists():
+        env.update(RUSTUP_HOME=str(local / "rustup"), CARGO_HOME=str(local / "cargo"),
+                   PATH=f"{local}/cargo/bin:{env['PATH']}", CARGO_TARGET_DIR=str(DEV / "target"))
+    if subprocess.run(["pkg-config", "--exists", *DEV_LIBS]).returncode:
+        # No -devel packages: link against the runtime libraries instead.
+        shim = DEV / "linklibs"
+        shim.mkdir(parents=True, exist_ok=True)
+        for name in DEV_LIBS:
+            found = sorted(Path("/usr/lib64").glob(f"lib{name}.so.[0-9]"))
+            link = shim / f"lib{name}.so"
+            if found and not link.exists():
+                link.symlink_to(found[0])
+        env.update(RUSTFLAGS=f"-L {shim}", RUST_FONTCONFIG_DLOPEN="1",
+                   CARGO_TARGET_DIR=str(DEV / "target"))
+    return env
+
+
+def cargo(args, env):
+    """Runs cargo with JSON diagnostics. Returns (ok, one line per problem, other stdout)."""
+    DEV.mkdir(exist_ok=True)
+    split = args.index("--") if "--" in args else len(args)
+    command = ["cargo", *args[:split], "--message-format=json", *args[split:]]
+    done = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True)
+    problems, other, rendered = [], [], []
+    for line in done.stdout.splitlines():
+        if not line.startswith("{"):
+            other.append(line)
+            continue
+        message = json.loads(line).get("message")
+        if not isinstance(message, dict) or message["level"] not in ("error", "warning"):
+            continue
+        span = next((s for s in message["spans"] if s["is_primary"]), None)
+        if not span:
+            continue
+        hints = [c["message"] for c in message["children"] if c["level"] == "help"][:1]
+        label = [span["label"]] if span.get("label") else []
+        text = f"{span['file_name']}:{span['line_start']}: {message['level']}: {message['message']}"
+        extra = "; ".join(label + hints)
+        text += f" [{extra[:160]}]" if extra else ""
+        if text not in problems:
+            problems.append(text)
+            rendered.append(message["rendered"])
+    LOG.write_text("".join(rendered) + done.stderr + "\n".join(other))
+    if done.returncode and not problems and not any("test result" in l for l in other):
+        problems = done.stderr.strip().splitlines()[-12:]
+    return done.returncode == 0, problems, other
+
+
+def report(problems, limit=15):
+    errors_first = sorted(problems, key=lambda p: ": warning:" in p)
+    print("\n".join(errors_first[:limit]))
+    if len(problems) > limit:
+        print(f"… {len(problems) - limit} more, see {LOG.relative_to(ROOT)}")
+
+
+def i18n():
+    app = ROOT / "crates/arumu-app"
+    defined = dict(re.findall(r"^([\w.]+): \{(.*)\}\s*$", (app / "locales/app.yml").read_text(), re.M))
+    space = "|".join(sorted({k.split(".")[0] for k in defined}))
+    used = set()
+    for source in (app / "src").rglob("*.rs"):
+        used.update(re.findall(rf'"((?:{space})\.[a-z_]+)"', source.read_text()))
+    out = [f"i18n: {k} lacks {l}" for k, v in defined.items() for l in LANGS
+           if not re.search(rf"(^|[ ,]){l}:", v)]
+    out += [f"i18n: {k} is used but not defined" for k in sorted(used - set(defined))]
+    out += [f"i18n: {k} is unused" for k in sorted(set(defined) - used)]
+    return out
+
+
+def check(_):
+    env = environment()
+    subprocess.run(["cargo", "fmt", "--all"], cwd=ROOT, env=env, capture_output=True)
+    ok, problems, _out = cargo(["clippy", "--all-targets"], env)
+    problems += i18n()
+    if problems:
+        report(problems)
+        return 1
+    print("check: ok")
+    return 0 if ok else 1
+
+
+def test(args):
+    env = environment()
+    with_db = shutil.which("mariadbd") is not None and db_start() == 0
+    if with_db:
+        env["ARUMU_TEST_MYSQL"] = f"127.0.0.1:{PORT}:arumu:arumu"
+    ok, problems, out = cargo(["test", "--no-fail-fast", *args], env)
+    totals = [sum(map(int, n)) for n in zip(*re.findall(
+        r"test result: \w+\. (\d+) passed; (\d+) failed", "\n".join(out)))] or [0, 0]
+    if problems and not any("test result" in l for l in out):
+        report(problems)
+        return 1
+    text = "\n".join(out)
+    for name, body in re.findall(r"^---- (\S+) stdout ----\n(.*?)(?=^---- |^failures:)", text, re.M | re.S):
+        lines = [l for l in body.splitlines() if l.strip() and not l.startswith("note:")]
+        print(f"FAIL {name}\n" + "\n".join(lines[:12]))
+    print(f"test: {totals[0]} passed, {totals[1]} failed" + ("" if with_db else " (no database: server tests skipped)"))
+    return 0 if ok else 1
+
+
+def admin(*args, **kwargs):
+    return subprocess.run(args, capture_output=True, text=True, **kwargs)
+
+
+def client(sql=None, **kwargs):
+    command = ["mariadb", "--no-defaults", f"--socket={DB}/sock", "--table"]
+    return admin(*command, *(["-e", sql] if sql else []), **kwargs)
+
+
+def db_up():
+    return admin("mariadb-admin", "--no-defaults", f"--socket={DB}/sock", "ping").returncode == 0
+
+
+def db_start():
+    if db_up():
+        return 0
+    DB.mkdir(parents=True, exist_ok=True)
+    DB.chmod(0o700)
+    if not (DB / "data").exists():
+        made = admin("mariadb-install-db", "--no-defaults", f"--datadir={DB}/data",
+                     "--auth-root-authentication-method=socket")
+        if made.returncode:
+            print(made.stderr[-600:])
+            return 1
+    subprocess.Popen(["mariadbd", "--no-defaults", f"--datadir={DB}/data", f"--socket={DB}/sock",
+                      f"--port={PORT}", "--bind-address=127.0.0.1", "--skip-name-resolve",
+                      f"--log-error={DB}/error.log"], stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True)
+    for _ in range(200):
+        if db_up():
+            made = client("CREATE USER IF NOT EXISTS 'arumu'@'127.0.0.1' IDENTIFIED BY 'arumu';"
+                          "GRANT ALL ON *.* TO 'arumu'@'127.0.0.1'")
+            print(made.stderr.strip(), end="")
+            return made.returncode
+        time.sleep(0.2)
+    print(f"database did not start, see {DB.relative_to(ROOT)}/error.log")
+    return 1
+
+
+def db(args):
+    action = args[0] if args else "start"
+    if action == "stop":
+        if db_up():
+            admin("mariadb-admin", "--no-defaults", f"--socket={DB}/sock", "shutdown")
+        print("db: stopped")
+        return 0
+    if db_start():
+        return 1
+    if action == "seed":
+        client("DROP DATABASE IF EXISTS arumu_test; DROP DATABASE IF EXISTS arumu_analytics")
+        done = client(input=(ROOT / "docker/mysql/init.sql").read_text())
+        print(done.stderr.strip() or "db: seeded arumu_test, arumu_analytics")
+        return done.returncode
+    if action == "sql":
+        done = client(" ".join(args[1:]))
+        lines = (done.stdout + done.stderr).rstrip().splitlines()
+        print("\n".join(l[:200] for l in lines[:40]))
+        if len(lines) > 40:
+            print(f"… {len(lines) - 40} more lines")
+        return done.returncode
+    print(f"db: up on 127.0.0.1:{PORT} user arumu / arumu")
+    return 0
+
+
+def run(args):
+    env = environment()
+    seconds = int(args[args.index("-t") + 1]) if "-t" in args else None
+    if "--real" not in args:
+        data = DEV / "appdata"
+        data.mkdir(parents=True, exist_ok=True)
+        if not (data / "connections.json").exists() and db([ "seed" ]) == 0:
+            config = {"host": "127.0.0.1", "port": int(PORT), "user": "arumu", "password": "arumu"}
+            (data / "connections.json").write_text(json.dumps([{"name": "dev", "type": "mysql", "config": config}]))
+        else:
+            db_start()
+        env["ARUMU_DIR"] = str(data)
+    ok, problems, _out = cargo(["build", "-p", "arumu"], env)
+    if not ok:
+        report(problems)
+        return 1
+    binary = Path(env.get("CARGO_TARGET_DIR", ROOT / "target")) / "debug/arumu"
+    if seconds is None:
+        return subprocess.run([binary], env=env).returncode
+    with LOG.open("w") as log:
+        app = subprocess.Popen([binary], env=env, stdout=log, stderr=log)
+        try:
+            code = app.wait(seconds)
+        except subprocess.TimeoutExpired:
+            app.terminate()
+            app.wait()
+            code = None
+    tail = "\n".join(LOG.read_text().strip().splitlines()[-10:])
+    print(f"run: alive after {seconds}s" if code is None else f"run: exited with {code}", tail, sep="\n")
+    return 0 if code is None else 1
+
+
+def crate_dir(name, env):
+    name = ALIASES.get(name.replace("_", "-"), name)
+    lock = (ROOT / "Cargo.lock").read_text()
+    pattern = "[-_]".join(map(re.escape, re.split("[-_]", name)))
+    found = re.findall(rf'name = "({pattern})"\nversion = "([^"]+)"', lock)
+    if not found:
+        sys.exit(f"api: {name} is not in Cargo.lock")
+    real, version = max(found, key=lambda f: [int(n) for n in re.findall(r"\d+", f[1])])
+    home = Path(env.get("CARGO_HOME", Path.home() / ".cargo"))
+    path = next(home.glob(f"registry/src/*/{real}-{version}"), None)
+    return path or sys.exit(f"api: sources of {real} {version} missing; run scripts/dev check")
+
+
+def code_of(line):
+    """The line without comments and literals, for counting braces."""
+    return re.sub(r'"(\\.|[^"\\])*"|\'(\\.|[^\'\\])\'|//.*', "", line)
+
+
+def block(lines, start):
+    """(header, members at depth 1) of the item starting at lines[start]."""
+    header, members, depth, pending = [], [], 0, ""
+    for number in range(start, len(lines)):
+        line = lines[number].strip()
+        code = code_of(line)
+        if line.startswith(("//", "#[")) or not line:
+            continue
+        opening = depth == 0 and "{" in code
+        if depth == 0:
+            header.append(line.split("{")[0].strip())
+            if not opening and code.endswith(";"):
+                break
+        elif depth == 1 and not line.startswith("}"):
+            pending = pending or f"{number + 1}: "
+            pending += line.split("{")[0].rstrip() + " "
+            if re.search(r"[{;,]\s*$", code):
+                members.append(re.sub(r"\(\s+", "(", pending).replace(", )", ")").rstrip(" ;,"))
+                pending = ""
+        depth += code.count("{") - code.count("}")
+        if depth <= 0 and "}" in code:
+            break
+    return " ".join(h for h in header if h).rstrip(";"), members
+
+
+def api(args):
+    if not args:
+        sys.exit("api: which crate?")
+    root = crate_dir(args[0], environment())
+    src = root / "src"
+    files = sorted(src.rglob("*.rs"))
+    rest = args[1:]
+    if not rest:
+        folders = {}
+        for f in files:
+            folders.setdefault(str(f.parent.relative_to(src)), []).append(f.stem)
+        print(root.name)
+        for folder, stems in folders.items():
+            print(f"{folder}: {' '.join(stems)}")
+        return 0
+    if rest[0] == "-s":
+        name, _, span = rest[1].partition(":")
+        first, _, last = span.partition("-")
+        lines = (src / name).read_text().splitlines()
+        first = int(first or 1)
+        for n in range(first, min(int(last or first + 30), len(lines)) + 1):
+            if lines[n - 1].strip() and not lines[n - 1].strip().startswith("//"):
+                print(f"{n}: {lines[n - 1][:140]}")
+        return 0
+    out = []
+    if rest[0] == "-i":
+        name = re.escape(rest[1])
+        define = re.compile(rf"^\s*(pub(\([^)]*\))?\s+)?(async\s+)?(struct|enum|trait|type|fn)\s+{name}\b")
+        implement = re.compile(rf"^\s*impl(<.*?>)?\s+({name})\b")
+        for f in files:
+            lines = f.read_text().splitlines()
+            for i, line in enumerate(lines):
+                if not (define.match(line) or implement.match(line)):
+                    continue
+                header, members = block(lines, i)
+                kind = define.match(line)
+                if kind and kind[4] == "fn":
+                    members = []
+                elif kind and kind[4] == "struct":
+                    members = [m for m in members if re.match(r"\d+: pub ", m)]
+                elif not kind:
+                    members = [m for m in members if re.match(r"\d+: pub (async )?(const )?fn", m)]
+                    if not members:
+                        continue
+                out.append(f"## {f.relative_to(src)}:{i + 1} {header}")
+                out += [f"  {m[:150]}" for m in members]
+    else:
+        pattern = re.compile(rest[0])
+        for f in files:
+            for n, line in enumerate(f.read_text().splitlines(), 1):
+                if pattern.search(line) and not line.strip().startswith("//"):
+                    out.append(f"{f.relative_to(src)}:{n}: {line.strip()[:130]}")
+    limit = int(rest[rest.index("-n") + 1]) if "-n" in rest else 40
+    print("\n".join(out[:limit]) or "no matches")
+    if len(out) > limit:
+        print(f"… {len(out) - limit} more (-n {len(out)})")
+    return 0
+
+
+DEFINITIONS = {
+    ".rs": r"^\s*(pub(\([^)]*\))?\s+)?(async\s+)?(fn|struct|enum|trait|impl|mod)\b",
+    ".ts": r"^(export\s+)?(default\s+)?(async\s+)?(function|class|interface|type|const \w+ = .*=>)|^\s*ipcMain\.handle\(|^\s{2}(async )?\w+\([^)]*\)[^=]*\{$",
+    ".vue": r"^(export\s+)?(async\s+)?(function|interface|type|const \w+ = .*(=>|ref[<(]|computed|reactive))|define(Props|Emits)|^<(template|style)",
+}
+
+
+def outline(args):
+    for arg in args:
+        path = Path(arg)
+        for f in sorted(path.rglob("*")) if path.is_dir() else [path]:
+            pattern = DEFINITIONS.get(f.suffix)
+            if not pattern or "node_modules" in f.parts:
+                continue
+            lines = f.read_text().splitlines()
+            print(f"## {f} ({len(lines)})")
+            for n, line in enumerate(lines, 1):
+                if re.search(pattern, line):
+                    print(f"{n}: {line.strip().rstrip('{').rstrip()[:100]}")
+    return 0
+
+
+def crate(args):
+    for name in args:
+        request = urllib.request.Request(f"https://crates.io/api/v1/crates/{name}", headers={"User-Agent": "generic-client"})
+        try:
+            data = json.load(urllib.request.urlopen(request, timeout=15))
+        except OSError as error:
+            print(f"{name}: {error}")
+            continue
+        info, newest = data["crate"], data["versions"][0]
+        print(f"{name} {info['max_version']} ({info['updated_at'][:10]}, rust {newest.get('rust_version') or '?'})")
+        time.sleep(1 if len(args) > 1 else 0)
+    return 0
+
+
+def doctor(_):
+    env = environment()
+    found = shutil.which("cargo", path=env["PATH"])
+    print("cargo:", found or "missing (scripts/dev setup)")
+    missing = [l for l in DEV_LIBS if subprocess.run(["pkg-config", "--exists", l]).returncode]
+    print("dev libs:", f"missing {' '.join(missing)} (using the link shim)" if missing else "ok")
+    print("mariadbd:", shutil.which("mariadbd") or "missing (server tests are skipped)")
+    return 0 if found else 1
+
+
+def setup(_):
+    env = environment()
+    if shutil.which("cargo", path=env["PATH"]):
+        print("setup: cargo already available")
+        return 0
+    work = DEV / "download"
+    work.mkdir(parents=True, exist_ok=True)
+    url = "https://static.rust-lang.org/rustup/dist/x86_64-unknown-linux-gnu/rustup-init"
+    installer = work / "rustup-init"
+    urllib.request.urlretrieve(url, installer)
+    import hashlib
+    expected = urllib.request.urlopen(url + ".sha256").read().split()[0].decode()
+    if hashlib.sha256(installer.read_bytes()).hexdigest() != expected:
+        sys.exit("setup: checksum mismatch")
+    installer.chmod(0o755)
+    env.update(RUSTUP_HOME=str(DEV / "rust/rustup"), CARGO_HOME=str(DEV / "rust/cargo"))
+    done = admin(str(installer), "-y", "--no-modify-path", "--profile", "minimal", "-c", "clippy,rustfmt", env=env)
+    print("setup: ok" if done.returncode == 0 else done.stderr[-600:])
+    return done.returncode
+
+
+if __name__ == "__main__":
+    commands = {f.__name__: f for f in (check, test, db, run, api, outline, crate, doctor, setup)}
+    name, *arguments = sys.argv[1:] or ["help"]
+    if name not in commands:
+        sys.exit(__doc__.strip())
+    sys.exit(commands[name](arguments))

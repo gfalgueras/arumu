@@ -1,0 +1,56 @@
+_version: 2
+app.new_connection: { en: New connection, es: Nueva conexión, ca: Nova connexió, fr: Nouvelle connexion }
+app.data: { en: Data, es: Datos, ca: Dades, fr: Données }
+app.no_connections: { en: No saved connections, es: No hay conexiones guardadas, ca: No hi ha connexions desades, fr: Aucune connexion enregistrée }
+app.pick_table: { en: Select a table in the sidebar, es: Selecciona una tabla en la barra lateral, ca: Selecciona una taula a la barra lateral, fr: Sélectionnez une table dans la barre latérale }
+app.connecting: { en: Connecting…, es: Conectando…, ca: Connectant…, fr: Connexion… }
+app.loading: { en: Loading…, es: Cargando…, ca: Carregant…, fr: Chargement… }
+conn.title_new: { en: New connection, es: Nueva conexión, ca: Nova connexió, fr: Nouvelle connexion }
+conn.title_edit: { en: Edit connection, es: Editar conexión, ca: Editar connexió, fr: Modifier la connexion }
+conn.name: { en: Name, es: Nombre, ca: Nom, fr: Nom }
+conn.host: { en: Host, es: Servidor, ca: Servidor, fr: Hôte }
+conn.port: { en: Port, es: Puerto, ca: Port, fr: Port }
+conn.user: { en: User, es: Usuario, ca: Usuari, fr: Utilisateur }
+conn.password: { en: Password, es: Contraseña, ca: Contrasenya, fr: Mot de passe }
+conn.password_keep: { en: Leave empty to keep it, es: Vacío para no cambiarla, ca: Buit per no canviar-la, fr: Laisser vide pour le conserver }
+conn.hidden: { en: Hidden databases (comma-separated), es: Bases de datos ocultas (separadas por comas), ca: Bases de dades ocultes (separades per comes), fr: Bases masquées (séparées par des virgules) }
+conn.save: { en: Save and connect, es: Guardar y conectar, ca: Desar i connectar, fr: Enregistrer et connecter }
+conn.invalid: { en: "Name, host, user and a valid port are required", es: "El nombre, el servidor, el usuario y un puerto válido son obligatorios", ca: "El nom, el servidor, l'usuari i un port vàlid són obligatoris", fr: "Le nom, l'hôte, l'utilisateur et un port valide sont requis" }
+conn.duplicate: { en: A connection with this name already exists, es: Ya existe una conexión con este nombre, ca: Ja existeix una connexió amb aquest nom, fr: Une connexion porte déjà ce nom }
+conn.reenter_password: { en: "The password saved by the previous version cannot be read. Enter it once more.", es: "La contraseña guardada por la versión anterior no se puede leer. Escríbela una vez más.", ca: "La contrasenya desada per la versió anterior no es pot llegir. Torna a escriure-la.", fr: "Le mot de passe enregistré par l'ancienne version est illisible. Saisissez-le à nouveau." }
+conn.unsupported: { en: This database engine is not supported yet, es: Este motor de base de datos aún no está disponible, ca: Aquest motor de base de dades encara no està disponible, fr: Ce moteur de base de données n'est pas encore pris en charge }
+conn.keyring_failed: { en: "The password could not be saved in the system keyring", es: "No se pudo guardar la contraseña en el llavero del sistema", ca: "No s'ha pogut desar la contrasenya al clauer del sistema", fr: "Impossible d'enregistrer le mot de passe dans le trousseau" }
+conn.edit: { en: Edit, es: Editar, ca: Editar, fr: Modifier }
+conn.disconnect: { en: Disconnect, es: Desconectar, ca: Desconnectar, fr: Déconnecter }
+data.filter: { en: "Search, or a WHERE condition", es: "Buscar, o una condición WHERE", ca: "Cercar, o una condició WHERE", fr: "Rechercher, ou une condition WHERE" }
+data.refresh: { en: Refresh, es: Actualizar, ca: Actualitzar, fr: Actualiser }
+data.previous: { en: Previous, es: Anterior, ca: Anterior, fr: Précédent }
+data.next: { en: Next, es: Siguiente, ca: Següent, fr: Suivant }
+data.range: { en: "%{from}–%{to} of %{total}", es: "%{from}–%{to} de %{total}", ca: "%{from}–%{to} de %{total}", fr: "%{from}–%{to} sur %{total}" }
+data.no_key: { en: This table has no primary key and cannot be edited, es: Esta tabla no tiene clave primaria y no se puede editar, ca: Aquesta taula no té clau primària i no es pot editar, fr: Cette table n'a pas de clé primaire et ne peut pas être modifiée }
+data.binary: { en: Binary values cannot be edited, es: Los valores binarios no se pueden editar, ca: Els valors binaris no es poden editar, fr: Les valeurs binaires ne sont pas modifiables }
+edit.save_value: { en: Save as value, es: Guardar como valor, ca: Desar com a valor, fr: Enregistrer la valeur }
+edit.save_expr: { en: Save as SQL expression, es: Guardar como expresión SQL, ca: Desar com a expressió SQL, fr: Enregistrer comme expression SQL }
+edit.set_null: { en: Set NULL, es: Poner NULL, ca: Posar NULL, fr: Mettre NULL }
+edit.delete_row: { en: Delete row, es: Eliminar fila, ca: Eliminar fila, fr: Supprimer la ligne }
+edit.confirm: { en: Run this statement?, es: ¿Ejecutar esta sentencia?, ca: Executar aquesta sentència?, fr: Exécuter cette instruction ? }
+edit.run: { en: Run, es: Ejecutar, ca: Executar, fr: Exécuter }
+edit.cancel: { en: Cancel, es: Cancelar, ca: Cancel·lar, fr: Annuler }
+query.run_all: { en: Run (F9), es: Ejecutar (F9), ca: Executar (F9), fr: Exécuter (F9) }
+query.run_statement: { en: Run statement (Shift+F9), es: Ejecutar sentencia (Shift+F9), ca: Executar sentència (Shift+F9), fr: Exécuter l'instruction (Shift+F9) }
+query.no_connection: { en: Connect to a server to run queries, es: Conéctate a un servidor para ejecutar consultas, ca: Connecta't a un servidor per executar consultes, fr: Connectez-vous à un serveur pour exécuter des requêtes }
+query.running: { en: Running…, es: Ejecutando…, ca: Executant…, fr: Exécution… }
+query.rows: { en: "%{count} rows", es: "%{count} filas", ca: "%{count} files", fr: "%{count} lignes" }
+query.affected: { en: "%{count} rows affected", es: "%{count} filas afectadas", ca: "%{count} files afectades", fr: "%{count} lignes affectées" }
+query.failed: { en: "Statement %{number}: %{error}", es: "Sentencia %{number}: %{error}", ca: "Sentència %{number}: %{error}", fr: "Instruction %{number} : %{error}" }
+query.result: { en: "Result %{number}", es: "Resultado %{number}", ca: "Resultat %{number}", fr: "Résultat %{number}" }
+tabs.default_name: { en: "Query %{number}", es: "Consulta %{number}", ca: "Consulta %{number}", fr: "Requête %{number}" }
+tabs.new: { en: New query (Ctrl+T), es: Nueva consulta (Ctrl+T), ca: Nova consulta (Ctrl+T), fr: Nouvelle requête (Ctrl+T) }
+tabs.close: { en: Close (Ctrl+W), es: Cerrar (Ctrl+W), ca: Tancar (Ctrl+W), fr: Fermer (Ctrl+W) }
+tabs.rename: { en: Rename tab, es: Renombrar pestaña, ca: Canviar el nom de la pestanya, fr: Renommer l'onglet }
+tabs.save: { en: Save, es: Guardar, ca: Desar, fr: Enregistrer }
+history.title: { en: History, es: Historial, ca: Historial, fr: Historique }
+history.search: { en: Search history, es: Buscar en el historial, ca: Cercar a l'historial, fr: Rechercher dans l'historique }
+history.clear: { en: Clear, es: Vaciar, ca: Buidar, fr: Vider }
+history.confirm_clear: { en: Delete the whole query history?, es: "¿Borrar todo el historial de consultas?", ca: Esborrar tot l'historial de consultes?, fr: "Supprimer tout l'historique des requêtes ?" }
+history.empty: { en: No queries yet, es: Todavía no hay consultas, ca: Encara no hi ha consultes, fr: Aucune requête pour l'instant }

@@ -1,0 +1,21 @@
+[package]
+name = "arumu"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+arumu-core.workspace = true
+# gpui-component is built against the `gpui-pre` snapshot, not the official
+# `gpui` crate; these versions must move together.
+gpui = { package = "gpui-pre", version = "=0.3.16" }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["wayland", "x11"] }
+gpui-component = { version = "=0.13.0", features = ["tree-sitter-sql"] }
+gpui-kit-assets = "=0.13.0"
+keyring = "4"
+rust-i18n = "4"
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[dev-dependencies]
+gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

@@ -1,0 +1,344 @@
+//! The files in `~/.arumu`, shared with the Electron app until it is removed.
+//! Fields this version does not use are preserved when a file is rewritten.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use chrono::{DateTime, Local, SecondsFormat, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value as Json};
+
+use crate::{ConnectionConfig, QueryOutput, Result, StatementRun};
+
+const HISTORY_LIMIT: usize = 500;
+/// Serializes the read-modify-write of the history between query tabs.
+static HISTORY_LOCK: Mutex<()> = Mutex::new(());
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub id: String,
+    pub sql: String,
+    pub database: Option<String>,
+    pub server_name: String,
+    /// RFC 3339, in UTC.
+    pub executed_at: String,
+    /// Milliseconds.
+    pub duration: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub row_count: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
+    #[serde(flatten)]
+    pub other: Map<String, Json>,
+}
+
+impl HistoryEntry {
+    pub fn new(sql: &str, server_name: &str, database: Option<&str>) -> Self {
+        let now = Utc::now();
+        HistoryEntry {
+            id: format!("{}", now.timestamp_micros()),
+            sql: sql.to_owned(),
+            database: database.map(str::to_owned),
+            server_name: server_name.to_owned(),
+            executed_at: now.to_rfc3339_opts(SecondsFormat::Millis, true),
+            ..Default::default()
+        }
+    }
+
+    /// One entry per statement that ran.
+    pub fn for_runs(
+        statements: &[String],
+        runs: &[StatementRun],
+        server_name: &str,
+        database: Option<&str>,
+    ) -> Vec<Self> {
+        statements
+            .iter()
+            .zip(runs)
+            .enumerate()
+            .map(|(i, (sql, run))| {
+                let mut entry = HistoryEntry::new(sql, server_name, database);
+                entry.id = format!("{}_{i}", entry.id);
+                entry.duration = millis(run.duration);
+                match &run.outcome {
+                    Ok(outputs) => entry.row_count = Some(row_count(outputs)),
+                    Err(error) => entry.error = Some(error.to_string()),
+                }
+                entry
+            })
+            .collect()
+    }
+
+    /// `executed_at` in the local time zone, or as stored if it cannot be read.
+    pub fn local_time(&self) -> String {
+        DateTime::parse_from_rfc3339(&self.executed_at).map_or_else(
+            |_| self.executed_at.clone(),
+            |t| {
+                t.with_timezone(&Local)
+                    .format("%Y-%m-%d %H:%M:%S")
+                    .to_string()
+            },
+        )
+    }
+}
+
+fn millis(duration: Duration) -> u64 {
+    u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+}
+
+/// Rows returned, or rows affected if the statement returned none.
+fn row_count(outputs: &[QueryOutput]) -> u64 {
+    let returned = outputs.iter().filter_map(|o| match o {
+        QueryOutput::Rows(rows) => Some(rows.rows.len() as u64),
+        QueryOutput::Done { .. } => None,
+    });
+    let affected = outputs.iter().map(|o| match o {
+        QueryOutput::Done { affected_rows, .. } => *affected_rows,
+        QueryOutput::Rows(_) => 0,
+    });
+    returned
+        .reduce(|a, b| a + b)
+        .unwrap_or_else(|| affected.sum())
+}
+
+/// A query tab, as kept in `state.json`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SavedTab {
+    pub id: String,
+    pub name: String,
+    pub query: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct TabState {
+    pub query_tabs: Vec<SavedTab>,
+    /// A tab id, or `data`.
+    pub active_tab: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SavedConnection {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub engine: String,
+    pub config: SavedConfig,
+    #[serde(flatten)]
+    pub other: Map<String, Json>,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct SavedConfig {
+    pub host: String,
+    pub port: u16,
+    pub user: String,
+    /// `enc:…` values were encrypted by Electron and are left untouched.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub database: Option<String>,
+    /// Comma-separated database names to hide from the sidebar.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_filter: Option<String>,
+    #[serde(flatten)]
+    pub other: Map<String, Json>,
+}
+
+impl SavedConnection {
+    /// The password, if the file holds it in a form that can be read here.
+    pub fn plaintext_password(&self) -> Option<&str> {
+        self.config
+            .password
+            .as_deref()
+            .filter(|p| !p.is_empty() && !p.starts_with("enc:"))
+    }
+
+    pub fn connection_config(&self, password: String) -> ConnectionConfig {
+        ConnectionConfig {
+            host: self.config.host.clone(),
+            port: self.config.port,
+            user: self.config.user.clone(),
+            password,
+            database: self.config.database.clone().filter(|d| !d.is_empty()),
+        }
+    }
+
+    pub fn is_hidden(&self, database: &str) -> bool {
+        self.config.default_filter.as_deref().is_some_and(|f| {
+            f.split(',')
+                .any(|h| h.trim().eq_ignore_ascii_case(database))
+        })
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Storage {
+    dir: PathBuf,
+}
+
+impl Storage {
+    pub fn new(dir: impl Into<PathBuf>) -> Self {
+        Storage { dir: dir.into() }
+    }
+
+    /// `$ARUMU_DIR`, or else `~/.arumu`.
+    pub fn default_location() -> Option<Self> {
+        std::env::var_os("ARUMU_DIR")
+            .map(PathBuf::from)
+            .or_else(|| std::env::home_dir().map(|home| home.join(".arumu")))
+            .map(Storage::new)
+    }
+
+    pub fn dir(&self) -> &Path {
+        &self.dir
+    }
+
+    /// Newest first.
+    pub fn history(&self) -> Result<Vec<HistoryEntry>> {
+        Ok(self.read_json("query_history.json")?.unwrap_or_default())
+    }
+
+    /// Records `entries`, given in execution order.
+    pub fn add_history(&self, entries: Vec<HistoryEntry>) -> Result<()> {
+        let _guard = HISTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut history = self.history()?;
+        history.splice(0..0, entries.into_iter().rev());
+        history.truncate(HISTORY_LIMIT);
+        self.write_json("query_history.json", &history)
+    }
+
+    pub fn clear_history(&self) -> Result<()> {
+        let _guard = HISTORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        self.write_json("query_history.json", &Vec::<HistoryEntry>::new())
+    }
+
+    /// `None` if no tabs have been saved yet.
+    pub fn tabs(&self) -> Result<Option<TabState>> {
+        match self.read_json::<Map<String, Json>>("state.json")? {
+            Some(state) if state.contains_key("queryTabs") => {
+                Ok(Some(serde_json::from_value(Json::Object(state))?))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// Updates the tabs in `state.json`, keeping everything else in it.
+    pub fn save_tabs(&self, tabs: &TabState) -> Result<()> {
+        let mut state: Map<String, Json> = self.read_json("state.json")?.unwrap_or_default();
+        if let Json::Object(fields) = serde_json::to_value(tabs)? {
+            state.extend(fields);
+        }
+        self.write_json("state.json", &state)
+    }
+
+    /// `None` if the file does not exist.
+    fn read_json<T: serde::de::DeserializeOwned>(&self, file: &str) -> Result<Option<T>> {
+        match fs::read_to_string(self.dir.join(file)) {
+            Ok(text) => Ok(Some(serde_json::from_str(&text)?)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn write_json<T: Serialize>(&self, file: &str, value: &T) -> Result<()> {
+        fs::create_dir_all(&self.dir)?;
+        write_atomically(
+            &self.dir.join(file),
+            serde_json::to_string_pretty(value)?.as_bytes(),
+        )
+    }
+
+    /// A file that exists but cannot be parsed is an error, never an empty list:
+    /// saving over it would destroy it.
+    pub fn connections(&self) -> Result<Vec<SavedConnection>> {
+        Ok(self.read_json("connections.json")?.unwrap_or_default())
+    }
+
+    pub fn save_connections(&self, connections: &[SavedConnection]) -> Result<()> {
+        self.write_json("connections.json", &connections)
+    }
+}
+
+fn write_atomically(path: &Path, contents: &[u8]) -> Result<()> {
+    let temporary = path.with_extension("tmp");
+    fs::write(&temporary, contents)?;
+    fs::rename(&temporary, path)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keeps_what_the_electron_app_wrote() {
+        let dir = std::env::temp_dir().join(format!("arumu-test-{}", std::process::id()));
+        let storage = Storage::new(&dir);
+        assert!(storage.connections().unwrap().is_empty());
+
+        fs::create_dir_all(&dir).unwrap();
+        let original = r#"[{"name":"a","type":"mysql","config":{"host":"h","port":3306,
+            "user":"u","password":"enc:abc","defaultFilter":"sys, mysql","filePath":""}}]"#;
+        fs::write(dir.join("connections.json"), original).unwrap();
+
+        let loaded = storage.connections().unwrap();
+        assert_eq!(loaded[0].plaintext_password(), None);
+        assert!(loaded[0].is_hidden("MySQL"));
+        storage.save_connections(&loaded).unwrap();
+
+        let rewritten: Json =
+            serde_json::from_str(&fs::read_to_string(dir.join("connections.json")).unwrap())
+                .unwrap();
+        assert_eq!(rewritten, serde_json::from_str::<Json>(original).unwrap());
+
+        fs::write(dir.join("connections.json"), "not json").unwrap();
+        assert!(storage.connections().is_err());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn keeps_history_and_tabs_compatible() {
+        let dir = std::env::temp_dir().join(format!("arumu-state-{}", std::process::id()));
+        let storage = Storage::new(&dir);
+        assert!(storage.tabs().unwrap().is_none());
+
+        let entry = |sql: &str| HistoryEntry::new(sql, "server", None);
+        storage.add_history(vec![entry("a"), entry("b")]).unwrap();
+        storage
+            .add_history(vec![entry("c"); HISTORY_LIMIT - 1])
+            .unwrap();
+        let history = storage.history().unwrap();
+        // Newest first, and the oldest dropped at the limit.
+        assert_eq!(
+            (history.len(), history[HISTORY_LIMIT - 1].sql.as_str()),
+            (HISTORY_LIMIT, "b")
+        );
+        storage.clear_history().unwrap();
+        assert!(storage.history().unwrap().is_empty());
+
+        fs::write(
+            dir.join("state.json"),
+            r#"{"sidebarWidth":300,"activeTab":"data"}"#,
+        )
+        .unwrap();
+        assert!(storage.tabs().unwrap().is_none());
+        let tabs = TabState {
+            query_tabs: vec![SavedTab {
+                id: "1".into(),
+                name: "n".into(),
+                query: "q".into(),
+            }],
+            active_tab: "1".into(),
+        };
+        storage.save_tabs(&tabs).unwrap();
+        assert_eq!(storage.tabs().unwrap(), Some(tabs));
+        let state: Json = storage.read_json("state.json").unwrap().unwrap();
+        assert_eq!(state["sidebarWidth"], 300);
+        fs::remove_dir_all(dir).unwrap();
+    }
+}
