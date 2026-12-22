@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, params_from_iter};
 
-use crate::admin::Cancellation;
+use crate::admin::{Cancellation, TypeFamily};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
     Admin, CancelHandle, ColumnInfo, ConnectionConfig, Dialect, Driver, Error, ForeignKey,
@@ -556,6 +556,27 @@ impl Admin for SqliteDriver {
 
     fn maintenance_operations(&self) -> &'static [&'static str] {
         &["ANALYZE", "VACUUM", "REINDEX", "CHECK"]
+    }
+
+    fn column_types(&self) -> &'static [TypeFamily] {
+        const fn family(name: &'static str, types: &'static [&'static str]) -> TypeFamily {
+            TypeFamily { name, types }
+        }
+        const TYPES: &[TypeFamily] = &[
+            family(
+                "Integer",
+                &["INTEGER", "TINYINT", "SMALLINT", "MEDIUMINT", "BIGINT"],
+            ),
+            family("Real", &["REAL", "FLOAT", "DOUBLE", "DECIMAL", "NUMERIC"]),
+            family(
+                "Text",
+                &["TEXT", "CHAR", "VARCHAR", "NCHAR", "NVARCHAR", "CLOB"],
+            ),
+            family("Binary", &["BLOB"]),
+            family("Date", &["DATE", "DATETIME", "TIMESTAMP"]),
+            family("Boolean", &["BOOLEAN"]),
+        ];
+        TYPES
     }
 
     async fn maintain(&self, _database: &str, table: &str, operation: &str) -> Result<Vec<String>> {

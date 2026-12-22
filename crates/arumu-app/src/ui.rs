@@ -3,8 +3,8 @@
 use std::rc::Rc;
 
 use gpui::{
-    App, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _, Pixels,
-    SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    App, ClipboardItem, Context, Entity, InteractiveElement as _, IntoElement, ParentElement as _,
+    Pixels, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::notification::Notification;
@@ -87,6 +87,47 @@ pub fn confirm(
                             }),
                     ),
             ),
+        )
+    });
+}
+
+/// Shows SQL in a dialog, with a button to copy it.
+pub fn show_sql(window: &mut Window, cx: &mut App, title: SharedString, sql: String) {
+    let sql: SharedString = if sql.trim().is_empty() {
+        tr("schema.no_changes")
+    } else {
+        sql.into()
+    };
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let lines = sql.lines().map(|line| {
+            div()
+                .font_family(cx.theme().mono_font_family.clone())
+                .text_sm()
+                .child(SharedString::from(line.to_owned()))
+        });
+        let copy = sql.clone();
+        dialog.title(title.clone()).w(px(720.)).child(
+            v_flex()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .id("sql-text")
+                        .max_h(px(420.))
+                        .overflow_y_scroll()
+                        .p_3()
+                        .rounded(cx.theme().radius)
+                        .bg(cx.theme().muted)
+                        .children(lines),
+                )
+                .child(
+                    h_flex().justify_end().child(
+                        Button::new("copy-sql").label(tr("schema.copy")).on_click(
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copy.to_string()))
+                            },
+                        ),
+                    ),
+                ),
         )
     });
 }

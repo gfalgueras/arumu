@@ -7,11 +7,11 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
-use gpui_component::theme::{Theme, ThemeMode};
+use gpui_component::theme::{Theme, ThemeMode, ThemeRegistry};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
 use crate::ui::choices;
-use crate::{CloseTab, NewTab, RunAll, RunStatement, tr};
+use crate::{CloseTab, EditSelected, NewTab, Reload, RunAll, RunStatement, tr};
 
 const LANGUAGES: [(&str, &str); 5] = [
     ("auto", "Auto"),
@@ -42,6 +42,25 @@ pub fn apply_language(settings: &Settings) {
     let language = language(settings);
     rust_i18n::set_locale(language);
     gpui_component::set_locale(language);
+}
+
+/// Replaces the stock light and dark themes with the Electron app's look: the slate and blue
+/// palette of Tailwind, and One Dark in the SQL editor. Call it before `apply_theme`.
+pub fn install_theme(cx: &mut App) {
+    let registry = ThemeRegistry::global_mut(cx);
+    if let Err(error) = registry.load_themes_from_str(include_str!("../theme.json")) {
+        eprintln!("cannot load the theme: {error:#}");
+        return;
+    }
+    let light = registry.themes().get("Arumu Light").cloned();
+    let dark = registry.themes().get("Arumu Dark").cloned();
+    let theme = Theme::global_mut(cx);
+    if let Some(light) = light {
+        theme.light_theme = light;
+    }
+    if let Some(dark) = dark {
+        theme.dark_theme = dark;
+    }
 }
 
 pub fn apply_theme(theme: &str, window: Option<&mut Window>, cx: &mut App) {
@@ -101,12 +120,15 @@ pub fn bind_keys(previous: Option<&Hotkeys>, hotkeys: &Hotkeys, cx: &mut App) {
     }
     let [all, statement, new, close] = configured(hotkeys, cx);
     let bindings = [
+        // Before the configured ones, which may claim the same keys.
+        binding("f5", Reload, cx),
         binding(&all, RunAll, cx),
         binding(&statement, RunStatement, cx),
         binding(&new, NewTab, cx),
         binding(&close, CloseTab, cx),
     ];
     cx.bind_keys(bindings.into_iter().flatten());
+    cx.bind_keys([KeyBinding::new("enter", EditSelected, Some("DataGrid"))]);
 }
 
 pub struct Saved(pub Settings);

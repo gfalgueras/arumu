@@ -68,7 +68,11 @@ The tests have also passed against MySQL 8.4 (`caching_sha2_password`, no TLS); 
 - A new row is filled in a form, not in the grid.
 - Filter conditions are written into the search box as a `WHERE` text, where they can be adjusted.
 - Editing in a cell saves a value; `NULL`, SQL expressions and multi-line text are in the right-click menu (Edit…).
-- The statement log is always newest first. There is no welcome screen.
+- Structure is edited in dialogs, not in the cell: double-click a column (or its pencil) to open one. The type is picked from the engine's list (`Admin::column_types`), with its length and UNSIGNED (`supports_unsigned`, MySQL only) apart.
+- Indexes have no method (BTREE/HASH) column, since `IndexInfo` does not carry it.
+- The statement log is always newest first, and marks `UPDATE`, `DELETE` and `INSERT` without colouring whole lines.
+- Errors are not written to a log file in `~/.arumu`.
+- There is no welcome screen.
 
 ## Status
 
@@ -79,14 +83,18 @@ Done:
 - [x] Table data: pages (first, previous, next, last), sort, search and filter conditions; insert, edit and delete rows with SQL preview
 - [x] Editing in the cell; cell menu (copy, paste, set NULL or a usual value, delete row); "don't ask again" for the session
 - [x] Arrow keys and enter in the tree
+- [x] Keyboard in table data: arrows move between cells, Enter edits, Escape deselects, F5 or the run shortcuts read the table again
 - [x] CSV import with column mapping; CSV and SQL export
 - [x] Structure: columns, indexes, foreign keys, CREATE statement, table maintenance; pending changes with Copy ALTER, apply or discard
 - [x] SQL editor: highlighting, schema-aware completion, run, explain, cancel
-- [x] Query tabs, history, snippets and statement log
+- [x] Query tabs, history, snippets and statement log (with the time of each statement)
 - [x] Page, sort, filter and column widths kept per table; editing of existing indexes and foreign keys; moving columns (MySQL); Cmd+Q and application menu on macOS
 - [x] Process list (auto refresh, kill), server variables and status
 - [x] Settings (language, theme, sidebar density, shortcuts) and session restore
 - [x] Interface in en, es, ca, fr
+- [x] Look of the Electron app: Tailwind slate and blue palette in light and dark, One Dark in the SQL editor (`crates/arumu-app/theme.json`, loaded by `settings::install_theme`); a title bar drawn by the app where the compositor draws none (GNOME on Wayland)
+- [x] Lucide icons as in Electron (`assets.rs` adds the ones the component bundle lacks; a test checks each one loads), sidebar geometry by density with the table-size bar, underlined tabs, column types coloured by family, log badges (`look.rs`)
+- [x] Structure laid out as in Electron (`structure_view/layout.rs`): columns card with toolbar (add after the selected column, move up/down, CREATE and ALTER pills that show or copy the SQL), table with length, signedness, key (PRI/UNI/MUL), expression and virtuality; rows tinted green (new) or amber (changed or moved) from the pending changes; resizable card with Indexes, Foreign keys and Maintenance tabs, where the server's answer stays in a Result area
 - [x] RPM and DEB packages; CI workflow
 
 Pending:

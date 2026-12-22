@@ -17,6 +17,8 @@ use gpui_component::tab::{Tab, TabBar};
 use gpui_component::table::TableState;
 use gpui_component::{ActiveTheme as _, Disableable as _, h_flex, v_flex};
 
+use gpui_kit_assets::IconName as KitIcon;
+
 use crate::completion::{Schema, SqlCompletions};
 use crate::grid::Grid;
 use crate::ui::{notify_error, striped_table};
@@ -331,12 +333,19 @@ impl Render for QueryView {
                 cx.listener(|this, _: &RunStatement, window, cx| this.run_statement(window, cx)),
             )
             .child(
+                // The toolbar of the Electron editor: a card with a rule and a faint shadow.
                 h_flex()
+                    .m_2()
                     .p_2()
                     .gap_2()
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .rounded(px(8.))
+                    .bg(cx.theme().popover)
                     .child(
                         Button::new("run-all")
-                            .primary()
+                            .success()
+                            .icon(KitIcon::Play)
                             .label(tr("query.run_all"))
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, window, cx| this.run_all(window, cx))),
@@ -351,6 +360,7 @@ impl Render for QueryView {
                     )
                     .child(
                         Button::new("explain")
+                            .icon(KitIcon::Zap)
                             .label(tr("query.explain"))
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),

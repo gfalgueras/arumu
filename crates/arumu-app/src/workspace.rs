@@ -14,7 +14,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::resizable::ResizableState;
 use gpui_component::{
-    ActiveTheme as _, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex,
+    ActiveTheme as _, TitleBar, WindowExt as _, h_flex, h_resizable, resizable_panel, v_flex,
 };
 
 use crate::completion::Schema;
@@ -29,7 +29,7 @@ use crate::settings::{self, Saved, SettingsDialog};
 use crate::sidebar::{Node, NodeKey};
 use crate::structure_view::{Changed, StructureView};
 use crate::ui::notify_error;
-use crate::{CloseTab, NewTab, backend, tr};
+use crate::{CloseTab, NewTab, Reload, RunAll, RunStatement, backend, tr};
 
 const ENGINES: [&str; 4] = ["mysql", "mariadb", "postgres", "sqlite"];
 const SIDEBAR_WIDTH: f32 = 260.;
@@ -139,7 +139,7 @@ impl Workspace {
         let table_filter = filter(&session.table_filter, "sidebar.search_table", cx);
 
         let data = cx.new(|cx| DataView::new(window, cx));
-        let structure = cx.new(|_| StructureView::new());
+        let structure = cx.new(StructureView::new);
         let processes = cx.new(|cx| ProcessesView::new(window, cx));
         let variables = cx.new(|cx| VariablesView::new(window, cx));
         let history = cx.new(|cx| HistoryPanel::new(storage.clone(), window, cx));
@@ -547,6 +547,12 @@ impl Workspace {
         self.load_schema(window, cx);
     }
 
+    fn reload_data(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.view, View::Data) {
+            self.data.update(cx, |data, cx| data.load(window, cx));
+        }
+    }
+
     pub(crate) fn open_table(
         &mut self,
         connection: String,
@@ -789,6 +795,7 @@ impl Workspace {
         let typed = event.password.clone();
         cx.spawn_in(window, async move |this, cx| {
             // A renamed connection keeps its password under the new name.
+            let old_name = if renamed { original.clone() } else { None };
             let password = match (typed.is_empty(), original) {
                 (false, _) => Some(typed),
                 (true, Some(original)) if renamed => backend::password(original).await,
@@ -798,6 +805,11 @@ impl Workspace {
                 Some(password) => backend::set_password(name.clone(), password).await,
                 None => Ok(()),
             };
+            // Only drop the old entry once the new one is safe: if storing
+            // failed, the renamed connection would otherwise lose its password.
+            if let Some(old_name) = old_name.filter(|_| stored.is_ok()) {
+                let _ = backend::delete_password(old_name).await;
+            }
             let _ = this.update_in(cx, |this, window, cx| match stored {
                 Ok(()) => this.connect(name, true, window, cx),
                 Err(error) => {
@@ -840,24 +852,35 @@ impl Render for Workspace {
             )
             .child(body.flex_1().min_h_0());
 
-        div()
+        // Where the compositor draws no title bar (GNOME on Wayland), this one has the window
+        // buttons; elsewhere it only shows the title.
+        v_flex()
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.add_tab(window, cx)))
+            // Over a table, the keys that run a query read it again.
+            .on_action(cx.listener(|this, _: &Reload, window, cx| this.reload_data(window, cx)))
+            .on_action(cx.listener(|this, _: &RunAll, window, cx| this.reload_data(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &RunStatement, window, cx| this.reload_data(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &CloseTab, window, cx| {
                 if let View::Query(id) = this.view.clone() {
                     this.close_tab(&id, window, cx);
                 }
             }))
+            .child(TitleBar::new().child("Arumu"))
             .child(
-                h_resizable("layout")
-                    .with_state(&self.layout)
-                    .child(
-                        resizable_panel()
-                            .size(px(self.sidebar_width))
-                            .child(self.render_sidebar(cx)),
-                    )
-                    .child(resizable_panel().child(main)),
+                div().flex_1().min_h_0().child(
+                    h_resizable("layout")
+                        .with_state(&self.layout)
+                        .child(
+                            resizable_panel()
+                                .size(px(self.sidebar_width))
+                                .child(self.render_sidebar(cx)),
+                        )
+                        .child(resizable_panel().child(main)),
+                ),
             )
     }
 }

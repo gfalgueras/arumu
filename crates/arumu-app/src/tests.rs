@@ -265,6 +265,46 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         loaded(cx) && cx.read(|cx| data.read(cx).total == 1)
     });
 
+    // F5 and the keys that run a query read the table again.
+    for key in ["f5", "f9", "shift-f9"] {
+        cx.simulate_keystrokes(key);
+        assert!(cx.read(|cx| data.read(cx).loading), "{key} reloads");
+        wait(cx, "the reload", loaded);
+    }
+
+    // Enter edits the cell clicked, which stays selected through a reload.
+    let selected =
+        |cx: &mut VisualTestContext| cx.read(|cx| data.read(cx).grid.read(cx).selected_cell());
+    let editing = |cx: &mut VisualTestContext| {
+        cx.read(|cx| data.read(cx).grid.read(cx).delegate().editor.is_some())
+    };
+    let cell = cx.debug_bounds("cell-0-1").expect("the cell is drawn");
+    cx.simulate_click(cell.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f5");
+    wait(cx, "the reload", loaded);
+    assert_eq!(selected(cx), Some((0, 1)));
+    cx.simulate_keystrokes("left");
+    assert_eq!(selected(cx), Some((0, 0)));
+    cx.simulate_keystrokes("right");
+    assert_eq!(selected(cx), Some((0, 1)));
+    cx.simulate_keystrokes("enter");
+    assert!(editing(cx));
+    cx.simulate_keystrokes("escape");
+    assert!(!editing(cx));
+    cx.simulate_keystrokes("escape");
+    assert_eq!(selected(cx), None);
+    // In the filter box Enter still applies the filter.
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.filter.update(cx, |f, cx| f.focus(window, cx));
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    assert!(!editing(cx));
+    wait(cx, "the filtered rows", loaded);
+
     // Editing in the cell, without being asked twice.
     let first = |cx: &mut VisualTestContext| {
         cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows[0][1].clone())
@@ -286,6 +326,8 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     cx.simulate_keystrokes("enter");
+    // Saving does not open the input again.
+    assert!(!editing(cx));
     // The condition still asks for "bo".
     wait(cx, "the edited row to drop out", |cx| {
         loaded(cx) && cx.read(|cx| data.read(cx).total == 0)
@@ -717,6 +759,15 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         cx.read(|cx| !structure.read(cx).loading && structure.read(cx).structure.columns.len() == 2)
     });
 
+    // The columns are drawn, a click picks one and another click picks none.
+    cx.run_until_parked();
+    let line = cx.debug_bounds("column-1").expect("the column is drawn");
+    cx.simulate_click(line.center(), Modifiers::default());
+    assert_eq!(cx.read(|cx| structure.read(cx).selected()), Some(1));
+    cx.run_until_parked();
+    cx.simulate_click(line.center(), Modifiers::default());
+    assert_eq!(cx.read(|cx| structure.read(cx).selected()), None);
+
     // The second change is wrong, so neither is made.
     let add = SchemaChange::AddColumn {
         column: ColumnInfo {
@@ -820,4 +871,28 @@ fn stripes_fill_a_new_table(cx: &mut TestAppContext) {
     cx.run_until_parked();
     let painted = cx.read(|cx| table.read(cx).delegate().painted);
     assert!(painted > 10, "only {painted} rows painted");
+}
+
+/// The Electron palette (Tailwind slate and blue) is what the window ends up using.
+#[gpui::test]
+fn the_theme_follows_the_electron_palette(cx: &mut TestAppContext) {
+    use gpui_component::ActiveTheme as _;
+
+    let same = |color: gpui::Hsla, hex: u32| {
+        let (a, b) = (color.to_rgb(), gpui::rgb(hex));
+        (a.r - b.r).abs() < 0.01 && (a.g - b.g).abs() < 0.01 && (a.b - b.b).abs() < 0.01
+    };
+    cx.update(|cx| {
+        gpui_component::init(cx);
+        crate::settings::install_theme(cx);
+
+        crate::settings::apply_theme("dark", None, cx);
+        assert!(same(cx.theme().background, 0x020617), "slate-950");
+        assert!(same(cx.theme().primary, 0x2563eb), "blue-600");
+        assert!(same(cx.theme().sidebar, 0x0f172a), "slate-900");
+
+        crate::settings::apply_theme("light", None, cx);
+        assert!(same(cx.theme().background, 0xf8fafc), "slate-50");
+        assert!(same(cx.theme().border, 0xe2e8f0), "slate-200");
+    });
 }

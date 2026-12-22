@@ -1,16 +1,17 @@
 //! The tree of connections, databases and tables.
 
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _,
-    ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _, Window, div, px,
-    uniform_list,
+    Context, FontWeight, Hsla, InteractiveElement as _, IntoElement, KeyDownEvent,
+    ParentElement as _, ScrollStrategy, SharedString, StatefulInteractiveElement as _, Styled as _,
+    Window, div, px, relative, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
-use gpui_component::{ActiveTheme as _, Sizable as _, h_flex, v_flex};
+use gpui_component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
-use crate::tr;
 use crate::workspace::Workspace;
+use crate::{look, tr};
 
 /// One visible line of the tree.
 #[derive(Clone)]
@@ -169,27 +170,37 @@ impl Workspace {
 
     fn render_node(&self, index: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let node = self.nodes[index].clone();
-        let height = if self.settings.menu_density == "compact" {
-            22.
-        } else {
-            28.
-        };
+        let compact = self.settings.menu_density == "compact";
+        // The tree is a uniform list, so every line has the height of a database line in the
+        // Electron app (`py-1.5` with `text-sm`, or `py-0.5` with `text-xs`).
+        let height = if compact { 22. } else { 32. };
         let key = node.key();
         let at_cursor = self.cursor.as_ref() == Some(&key);
+        let (hover, active, link) = (
+            cx.theme().list_hover,
+            cx.theme().list_active,
+            cx.theme().link,
+        );
         let row = h_flex()
             .id(index)
+            .relative()
             .w_full()
             .h(px(height))
-            .px_2()
-            .gap_1()
-            .text_sm()
+            .pr_2()
+            .gap_2()
+            .overflow_hidden()
             .cursor_pointer()
-            .hover(|style| style.bg(cx.theme().accent))
+            .text_color(cx.theme().sidebar_foreground)
+            .hover(move |style| style.bg(hover))
             .debug_selector(move || format!("node-{index}"));
-        let row = if at_cursor {
-            row.bg(cx.theme().accent)
+        let row = if compact {
+            row.text_xs()
         } else {
-            row
+            row.text_sm()
+        };
+        // A fixed width for the icons, so that names line up.
+        let icon = |name: KitIcon, size: f32, color: Hsla| {
+            Icon::new(name).size(px(size)).text_color(color)
         };
         match node {
             Node::Connection { name, connected } => {
@@ -197,50 +208,114 @@ impl Workspace {
                 let label: SharedString = name.clone().into();
                 let edit = name.clone();
                 let close = name.clone();
-                row.child(div().flex_1().truncate().child(label))
-                    .children(busy.then(|| div().text_xs().child(tr("app.connecting"))))
-                    .children(connected.then(|| {
-                        Button::new(("close", index))
-                            .ghost()
-                            .xsmall()
-                            .label("✕")
-                            .tooltip(tr("conn.disconnect"))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                cx.stop_propagation();
-                                this.disconnect(&close, cx)
-                            }))
-                    }))
-                    .child(
-                        Button::new(("edit", index))
-                            .ghost()
-                            .xsmall()
-                            .label("✎")
-                            .tooltip(tr("conn.edit"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                let original = this.connection(&edit).cloned();
-                                this.open_form(original, None, window, cx)
-                            })),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.point_at(key.clone(), window, cx);
-                        if !this.sessions.contains_key(&name) {
-                            this.connect(name.clone(), true, window, cx)
-                        }
-                    }))
+                let server = if at_cursor {
+                    link
+                } else if connected {
+                    look::emerald(cx)
+                } else {
+                    cx.theme().muted_foreground
+                };
+                // `py-2 px-4`, a blue bar and tint when selected.
+                let row = row.pl_4().h(px(if compact { 24. } else { 36. }));
+                let row = if at_cursor {
+                    row.bg(active).border_l_2().border_color(cx.theme().primary)
+                } else {
+                    row
+                };
+                row.child(icon(
+                    KitIcon::Server,
+                    if compact { 16. } else { 18. },
+                    server,
+                ))
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .child(label),
+                )
+                .children(
+                    busy.then(|| div().text_xs().text_color(link).child(tr("app.connecting"))),
+                )
+                .children(connected.then(|| {
+                    Button::new(("close", index))
+                        .ghost()
+                        .xsmall()
+                        .icon(KitIcon::X)
+                        .tooltip(tr("conn.disconnect"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.disconnect(&close, cx)
+                        }))
+                }))
+                .child(
+                    Button::new(("edit", index))
+                        .ghost()
+                        .xsmall()
+                        .icon(KitIcon::Pencil)
+                        .tooltip(tr("conn.edit"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            let original = this.connection(&edit).cloned();
+                            this.open_form(original, None, window, cx)
+                        })),
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.point_at(key.clone(), window, cx);
+                    if !this.sessions.contains_key(&name) {
+                        this.connect(name.clone(), true, window, cx)
+                    }
+                }))
             }
             Node::Database {
                 connection,
                 name,
                 expanded,
-            } => row
-                .pl_5()
-                .child(if expanded { "▾" } else { "▸" })
-                .child(div().truncate().child(SharedString::from(name.clone())))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.point_at(key.clone(), window, cx);
-                    this.toggle_database(connection.clone(), name.clone(), window, cx)
-                })),
+            } => {
+                let active_database = self
+                    .selected
+                    .as_ref()
+                    .is_some_and(|s| s.0 == connection && s.1 == name);
+                let row = if at_cursor {
+                    row.bg(active).text_color(link)
+                } else {
+                    row
+                };
+                let chevron = if expanded {
+                    KitIcon::ChevronDown
+                } else {
+                    KitIcon::ChevronRight
+                };
+                row.pl(px(if compact { 20. } else { 32. }))
+                    .child(icon(
+                        chevron,
+                        if compact { 11. } else { 14. },
+                        cx.theme().muted_foreground,
+                    ))
+                    .child(icon(
+                        KitIcon::Database,
+                        if compact { 12. } else { 16. },
+                        look::blue(cx),
+                    ))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(SharedString::from(name.clone())),
+                    )
+                    .children(active_database.then(|| {
+                        icon(
+                            KitIcon::Check,
+                            if compact { 10. } else { 12. },
+                            look::emerald(cx),
+                        )
+                    }))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.point_at(key.clone(), window, cx);
+                        this.toggle_database(connection.clone(), name.clone(), window, cx)
+                    }))
+            }
             Node::Table {
                 connection,
                 database,
@@ -251,17 +326,48 @@ impl Workspace {
                     .selected
                     .as_ref()
                     .is_some_and(|s| s.0 == connection && s.1 == database && s.2 == name);
+                // The biggest table of the database fills the line; the rest in proportion.
+                let largest = self
+                    .nodes
+                    .iter()
+                    .filter_map(|node| match node {
+                        Node::Table {
+                            connection: c,
+                            database: d,
+                            size,
+                            ..
+                        } if *c == connection && *d == database => Some(*size),
+                        _ => None,
+                    })
+                    .max()
+                    .unwrap_or(0);
+                let share = if largest > 0 {
+                    size as f32 / largest as f32
+                } else {
+                    0.
+                };
                 let row = if selected {
-                    row.bg(cx.theme().accent)
+                    row.bg(active).text_color(link)
                 } else {
                     row
                 };
-                row.pl_10()
+                let table = if selected { link } else { look::slate(cx) };
+                row.pl(px(if compact { 28. } else { 40. }))
+                    .children((!compact && share > 0.).then(|| {
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .w(relative(share))
+                            .bg(look::blue(cx).opacity(0.1))
+                    }))
+                    .child(icon(KitIcon::Table, if compact { 11. } else { 14. }, table))
                     .child(div().flex_1().truncate().child(name.clone()))
                     // Zero where the engine does not report sizes.
                     .children((size > 0).then(|| {
                         div()
-                            .text_xs()
+                            .text_size(px(10.))
                             .text_color(cx.theme().muted_foreground)
                             .child(readable_size(size))
                     }))
@@ -298,6 +404,8 @@ impl Workspace {
                     .child(
                         Button::new("new-connection")
                             .flex_1()
+                            .primary()
+                            .icon(KitIcon::Plus)
                             .label(tr("app.new_connection"))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_form(None, None, window, cx)
@@ -306,7 +414,7 @@ impl Workspace {
                     .child(
                         Button::new("refresh-tree")
                             .ghost()
-                            .label("⟳")
+                            .icon(KitIcon::RefreshCw)
                             .tooltip(tr("data.refresh"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.refresh_tree(window, cx)),
@@ -315,7 +423,7 @@ impl Workspace {
                     .child(
                         Button::new("settings")
                             .ghost()
-                            .label("⚙")
+                            .icon(KitIcon::Settings)
                             .tooltip(tr("settings.title"))
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.open_settings(window, cx)),

@@ -8,18 +8,14 @@ use arumu_core::{
     SchemaChange,
 };
 use gpui::{
-    AppContext as _, ClipboardItem, Context, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _,
-    Subscription, Window, div, px,
+    AppContext as _, Context, Entity, EventEmitter, ParentElement as _, SharedString, Subscription,
+    Window, px,
 };
-use gpui_component::button::{Button, ButtonVariants as _};
-use gpui_component::notification::Notification;
-use gpui_component::{
-    ActiveTheme as _, Disableable as _, Sizable as _, WindowExt as _, h_flex, v_flex,
-};
+use gpui_component::WindowExt as _;
+use gpui_component::resizable::ResizableState;
 
 use crate::structure_forms::{ColumnForm, ForeignKeyForm, IndexForm, Submitted};
-use crate::ui::{choices, confirm, notify_error};
+use crate::ui::{confirm, notify_error};
 use crate::{backend, tr};
 
 /// The structure of the table in view was changed.
@@ -55,7 +51,14 @@ pub struct StructureView {
     pub(crate) structure: Structure,
     pending: Vec<Pending>,
     applying: bool,
+    /// The tab under the columns: indexes, foreign keys, maintenance.
     section: usize,
+    /// The column picked in the table, which the arrows move.
+    selected: Option<usize>,
+    /// The divide between the columns and the tabs under them.
+    split: Entity<ResizableState>,
+    /// What the server answered to the last maintenance operation.
+    maintenance: Option<(String, Vec<String>)>,
     pub(crate) loading: bool,
     error: Option<SharedString>,
     generation: u64,
@@ -84,14 +87,17 @@ fn index_kind(kind: IndexKind) -> &'static str {
 }
 
 impl StructureView {
-    pub fn new() -> Self {
+    pub fn new(cx: &mut Context<Self>) -> Self {
         StructureView {
+            split: cx.new(|_| ResizableState::default()),
             source: None,
             loaded: Structure::default(),
             structure: Structure::default(),
             pending: Vec::new(),
             applying: false,
             section: 0,
+            selected: None,
+            maintenance: None,
             loading: false,
             error: None,
             generation: 0,
@@ -145,6 +151,8 @@ impl StructureView {
         self.loaded = Structure::default();
         self.structure = Structure::default();
         self.pending.clear();
+        self.selected = None;
+        self.maintenance = None;
     }
 
     /// Shows the loaded table with the pending changes made to it.
@@ -158,6 +166,8 @@ impl StructureView {
             );
         }
         self.structure = structure;
+        let count = self.structure.columns.len();
+        self.selected = self.selected.filter(|&at| at < count);
         cx.notify();
     }
 
@@ -175,6 +185,11 @@ impl StructureView {
     fn script(&self) -> String {
         let statements = self.pending.iter().flat_map(|p| &p.statements);
         statements.map(|s| format!("{s};\n")).collect()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn selected(&self) -> Option<usize> {
+        self.selected
     }
 
     #[cfg(test)]
@@ -326,9 +341,22 @@ impl StructureView {
         self.request(&change.0, window, cx);
     }
 
-    fn edit_column(&mut self, index: Option<usize>, window: &mut Window, cx: &mut Context<Self>) {
+    /// Edits column `index`, or adds one after `after` when `index` is `None`.
+    fn edit_column(
+        &mut self,
+        index: Option<usize>,
+        after: Option<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = &self.source else { return };
+        let (families, unsigned_ok) = (
+            source.driver.column_types(),
+            source.driver.supports_unsigned(),
+        );
         let columns = self.structure.columns.clone();
-        let form = cx.new(|cx| ColumnForm::new(&columns, index, window, cx));
+        let form =
+            cx.new(|cx| ColumnForm::new(&columns, index, after, families, unsigned_ok, window, cx));
         self.form_subscription = Some(cx.subscribe_in(
             &form,
             window,
@@ -428,9 +456,11 @@ impl StructureView {
             position,
         };
         self.request(&[change], window, cx);
+        // The arrows keep moving the same column.
+        self.selected = Some(if up { index - 1 } else { index + 1 });
     }
 
-    /// Runs `ANALYZE`, `CHECK`… and shows what the server answered.
+    /// Runs `ANALYZE`, `CHECK`… and keeps what the server answered, for the maintenance tab.
     fn maintain(&mut self, operation: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = &self.source else { return };
         let (driver, database, table) = (
@@ -442,348 +472,16 @@ impl StructureView {
             let result =
                 backend::run(async move { driver.maintain(&database, &table, operation).await })
                     .await;
-            let _ = this.update_in(cx, |_, window, cx| match result {
-                Ok(lines) => {
-                    let message = format!("{operation}\n{}", lines.join("\n"));
-                    window.push_notification(Notification::info(message), cx);
+            let _ = this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(lines) => this.maintenance = Some((operation.to_owned(), lines)),
+                    Err(error) => notify_error(window, cx, error),
                 }
-                Err(error) => notify_error(window, cx, error),
+                cx.notify();
             });
         })
         .detach();
     }
-
-    fn row(cells: Vec<(f32, SharedString)>, cx: &Context<Self>) -> gpui::Div {
-        let mut row = h_flex()
-            .w_full()
-            .min_h(px(30.))
-            .px_2()
-            .gap_2()
-            .text_sm()
-            .border_b_1()
-            .border_color(cx.theme().border);
-        for (width, text) in cells {
-            let cell = div().truncate().child(text);
-            // A width of zero takes what is left.
-            row = row.child(if width == 0. {
-                cell.flex_1().min_w_0()
-            } else {
-                cell.w(px(width))
-            });
-        }
-        row
-    }
-
-    fn remove_button(
-        &self,
-        id: (&'static str, usize),
-        change: SchemaChange,
-        cx: &mut Context<Self>,
-    ) -> Button {
-        Button::new(id)
-            .ghost()
-            .xsmall()
-            .label("✕")
-            .tooltip(tr("schema.drop"))
-            .on_click(cx.listener(move |this, _, window, cx| {
-                this.request(std::slice::from_ref(&change), window, cx)
-            }))
-    }
-
-    fn render_columns(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let header = [
-            (180., "schema.name"),
-            (180., "schema.type"),
-            (60., "schema.nullable"),
-            (180., "schema.default"),
-            (180., "schema.extra"),
-            (0., "schema.comment"),
-            (120., "schema.actions"),
-        ]
-        .map(|(width, key)| (width, tr(key)));
-        let mut rows = vec![Self::row(header.to_vec(), cx).text_color(cx.theme().muted_foreground)];
-        let movable = self
-            .source
-            .as_ref()
-            .is_some_and(|s| s.driver.syntax() == Syntax::MySql);
-        let last = self.structure.columns.len().saturating_sub(1);
-        for (index, column) in self.structure.columns.iter().enumerate() {
-            let name = if column.primary_key {
-                format!("🔑 {}", column.name)
-            } else {
-                column.name.clone()
-            };
-            let extra = match &column.generated {
-                Some((expression, _)) => format!("{} = {expression}", column.extra),
-                None => column.extra.clone(),
-            };
-            let cells = vec![
-                (180., name.into()),
-                (180., column.column_type.clone().into()),
-                (60., if column.nullable { "✓" } else { "" }.into()),
-                (180., column.default.clone().unwrap_or_default().into()),
-                (180., extra.into()),
-                (0., column.comment.clone().into()),
-            ];
-            let drop = SchemaChange::DropColumn(column.name.clone());
-            rows.push(
-                Self::row(cells, cx).child(
-                    h_flex()
-                        .w(px(120.))
-                        .children(
-                            movable
-                                .then(|| {
-                                    [("▲", true, index == 0), ("▼", false, index == last)].map(
-                                        |(label, up, at_end)| {
-                                            Button::new((if up { "up" } else { "down" }, index))
-                                                .ghost()
-                                                .xsmall()
-                                                .label(label)
-                                                .disabled(at_end)
-                                                .on_click(cx.listener(
-                                                    move |this, _, window, cx| {
-                                                        this.move_column(index, up, window, cx)
-                                                    },
-                                                ))
-                                        },
-                                    )
-                                })
-                                .into_iter()
-                                .flatten(),
-                        )
-                        .child(
-                            Button::new(("edit-column", index))
-                                .ghost()
-                                .xsmall()
-                                .label("✎")
-                                .tooltip(tr("conn.edit"))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.edit_column(Some(index), window, cx)
-                                })),
-                        )
-                        .child(self.remove_button(("drop-column", index), drop, cx)),
-                ),
-            );
-        }
-        rows
-    }
-
-    fn render_indexes(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let mut rows = Vec::new();
-        for (index, item) in self.structure.indexes.iter().enumerate() {
-            let cells = vec![
-                (220., item.name.clone().into()),
-                (100., index_kind(item.kind).into()),
-                (0., item.columns.join(", ").into()),
-            ];
-            let drop = SchemaChange::DropIndex(item.clone());
-            let edit =
-                Button::new(("edit-index", index))
-                    .ghost()
-                    .xsmall()
-                    .label("✎")
-                    .tooltip(tr("conn.edit"))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.edit_index(Some(index), window, cx)
-                    }));
-            let remove = self.remove_button(("drop-index", index), drop, cx);
-            rows.push(Self::row(cells, cx).child(edit).child(remove));
-        }
-        rows
-    }
-
-    fn render_foreign_keys(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let mut rows = Vec::new();
-        for (index, key) in self.structure.foreign_keys.iter().enumerate() {
-            let target = format!(
-                "{} → {} ({})",
-                key.columns.join(", "),
-                key.referenced_table,
-                key.referenced_columns.join(", ")
-            );
-            let rules = format!("ON UPDATE {} · ON DELETE {}", key.on_update, key.on_delete);
-            let cells = vec![
-                (220., key.name.clone().into()),
-                (0., target.into()),
-                (320., rules.into()),
-            ];
-            let drop = SchemaChange::DropForeignKey(key.name.clone());
-            let edit = Button::new(("edit-key", index))
-                .ghost()
-                .xsmall()
-                .label("✎")
-                .tooltip(tr("conn.edit"))
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.edit_foreign_key(Some(index), window, cx)
-                }));
-            let remove = self.remove_button(("drop-key", index), drop, cx);
-            rows.push(Self::row(cells, cx).child(edit).child(remove));
-        }
-        rows
-    }
-
-    fn render_definition(&self, cx: &mut Context<Self>) -> Vec<gpui::Div> {
-        let copy = Button::new("copy-definition")
-            .small()
-            .label(tr("schema.copy"))
-            .on_click(cx.listener(|this, _, _, cx| {
-                let statement = this.structure.create.clone();
-                cx.write_to_clipboard(ClipboardItem::new_string(statement));
-            }));
-        let lines = self.structure.create.lines().map(|line| {
-            div()
-                .font_family(cx.theme().mono_font_family.clone())
-                .text_sm()
-                .child(SharedString::from(line.to_owned()))
-        });
-        vec![
-            h_flex().p_2().justify_end().child(copy),
-            v_flex().px_2().children(lines),
-        ]
-    }
 }
 
-impl StructureView {
-    fn render_pending(&self, cx: &mut Context<Self>) -> gpui::Div {
-        let count = self.pending.len();
-        h_flex()
-            .px_2()
-            .py_1()
-            .gap_2()
-            .bg(cx.theme().muted)
-            .child(div().flex_1().text_sm().child(SharedString::from(
-                rust_i18n::t!("schema.pending", count = count).to_string(),
-            )))
-            .child(
-                Button::new("undo-change")
-                    .small()
-                    .ghost()
-                    .label(tr("schema.undo"))
-                    .on_click(cx.listener(|this, _, _, cx| this.undo(cx))),
-            )
-            .child(
-                Button::new("copy-alter")
-                    .small()
-                    .ghost()
-                    .label(tr("schema.copy_alter"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(this.script()));
-                    })),
-            )
-            .child(
-                Button::new("discard-changes")
-                    .small()
-                    .label(tr("schema.discard"))
-                    .on_click(cx.listener(|this, _, _, cx| this.discard(cx))),
-            )
-            .child(
-                Button::new("apply-changes")
-                    .small()
-                    .primary()
-                    .label(tr("schema.apply"))
-                    .disabled(self.applying)
-                    .on_click(cx.listener(|this, _, window, cx| this.commit(window, cx))),
-            )
-    }
-}
-
-impl Render for StructureView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let Some(source) = &self.source else {
-            return v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .text_color(cx.theme().muted_foreground)
-                .child(tr("app.pick_table"));
-        };
-        let title: SharedString = format!("{}.{}", source.database, source.table).into();
-        let operations = source.driver.maintenance_operations();
-        let labels = [
-            "schema.columns",
-            "schema.indexes",
-            "schema.foreign_keys",
-            "schema.definition",
-        ]
-        .map(tr);
-        let sections = choices("section", &labels, self.section, cx, |this, index, _, _| {
-            this.section = index
-        });
-
-        let add = match self.section {
-            0 => Some(
-                Button::new("add-column")
-                    .label(tr("schema.add_column"))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.edit_column(None, window, cx)),
-                    ),
-            ),
-            1 => Some(
-                Button::new("add-index")
-                    .label(tr("schema.add_index"))
-                    .on_click(cx.listener(|this, _, window, cx| this.edit_index(None, window, cx))),
-            ),
-            2 => Some(
-                Button::new("add-key")
-                    .label(tr("schema.add_foreign_key"))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| this.edit_foreign_key(None, window, cx)),
-                    ),
-            ),
-            _ => None,
-        };
-        let maintenance: Vec<Button> =
-            operations
-                .iter()
-                .enumerate()
-                .map(|(index, &operation)| {
-                    Button::new(("maintain", index))
-                        .ghost()
-                        .small()
-                        .label(operation)
-                        .on_click(cx.listener(move |this, _, window, cx| {
-                            this.maintain(operation, window, cx)
-                        }))
-                })
-                .collect();
-        let rows = match self.section {
-            0 => self.render_columns(cx),
-            1 => self.render_indexes(cx),
-            2 => self.render_foreign_keys(cx),
-            _ => self.render_definition(cx),
-        };
-
-        v_flex()
-            .size_full()
-            .child(
-                h_flex()
-                    .p_2()
-                    .gap_2()
-                    .child(div().child(title))
-                    .child(sections)
-                    .child(div().flex_1())
-                    .children(maintenance)
-                    .children(add)
-                    .child(
-                        Button::new("refresh-structure")
-                            .label(tr("data.refresh"))
-                            .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
-                    ),
-            )
-            .children((!self.pending.is_empty()).then(|| self.render_pending(cx)))
-            .children(self.loading.then(|| div().px_2().child(tr("app.loading"))))
-            .children(
-                self.error
-                    .clone()
-                    .map(|error| div().px_2().text_color(cx.theme().danger).child(error)),
-            )
-            .child(
-                v_flex()
-                    .id("structure-rows")
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_y_scroll()
-                    .children(rows),
-            )
-    }
-}
+mod layout;

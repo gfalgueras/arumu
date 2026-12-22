@@ -193,6 +193,16 @@ async fn structure_import_export_and_server() {
         return;
     };
     let db = "arumu_admin_test";
+    assert!(driver.supports_unsigned());
+    let types: Vec<&str> = driver
+        .column_types()
+        .iter()
+        .flat_map(|family| family.types.iter().copied())
+        .collect();
+    assert!(
+        types.contains(&"INT") && types.contains(&"VARCHAR"),
+        "{types:?}"
+    );
     for sql in [
         "DROP DATABASE IF EXISTS arumu_admin_test",
         "CREATE DATABASE arumu_admin_test",

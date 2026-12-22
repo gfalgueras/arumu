@@ -15,6 +15,7 @@ pub mod types;
 
 pub use admin::{
     Admin, CancelHandle, ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position, SchemaChange,
+    TypeFamily,
 };
 pub use driver::{Connection, Dialect, Driver, connect};
 pub use error::{Error, Result};

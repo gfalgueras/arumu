@@ -83,13 +83,10 @@ schema.edit_foreign_key: { en: Edit foreign key, es: Editar clave foránea, ca: 
 app.quit: { en: Quit Arumu, es: Salir de Arumu, ca: Sortir d'Arumu, fr: Quitter Arumu }
 schema.pending: { en: "Changes not applied: %{count}", es: "Cambios sin aplicar: %{count}", ca: "Canvis sense aplicar: %{count}", fr: "Modifications non appliquées : %{count}" }
 schema.undo: { en: Undo last, es: Deshacer el último, ca: Desfer l'últim, fr: Annuler la dernière }
-schema.copy_alter: { en: Copy ALTER, es: Copiar ALTER, ca: Copiar ALTER, fr: Copier ALTER }
 schema.discard: { en: Discard, es: Descartar, ca: Descartar, fr: Abandonner }
-schema.apply: { en: Apply…, es: Aplicar…, ca: Aplicar…, fr: Appliquer… }
 schema.columns: { en: Columns, es: Columnas, ca: Columnes, fr: Colonnes }
 schema.indexes: { en: Indexes, es: Índices, ca: Índexs, fr: Index }
 schema.foreign_keys: { en: Foreign keys, es: Claves foráneas, ca: Claus foranes, fr: Clés étrangères }
-schema.definition: { en: SQL, es: SQL, ca: SQL, fr: SQL }
 schema.add_column: { en: Add column, es: Añadir columna, ca: Afegir columna, fr: Ajouter une colonne }
 schema.edit_column: { en: Edit column, es: Editar columna, ca: Editar columna, fr: Modifier la colonne }
 schema.add_index: { en: Add index, es: Añadir índice, ca: Afegir índex, fr: Ajouter un index }
@@ -104,7 +101,6 @@ schema.default_expression: { en: "Default (SQL expression, e.g. 'text', 0 or NUL
 schema.extra: { en: Extra, es: Extra, ca: Extra, fr: Extra }
 schema.comment: { en: Comment, es: Comentario, ca: Comentari, fr: Commentaire }
 schema.collation: { en: Collation, es: Cotejamiento, ca: Col·lació, fr: Interclassement }
-schema.actions: { en: "", es: "", ca: "", fr: "" }
 schema.generated: { en: Generated as (expression), es: Generada como (expresión), ca: Generada com (expressió), fr: Générée comme (expression) }
 schema.position: { en: Position, es: Posición, ca: Posició, fr: Position }
 schema.position_keep: { en: No change / at the end, es: Sin cambios / al final, ca: Sense canvis / al final, fr: Inchangée / à la fin }
@@ -150,3 +146,26 @@ conn.database: { en: "Database (optional)", es: "Base de datos (opcional)", ca: 
 conn.file: { en: Database file, es: Fichero de base de datos, ca: Fitxer de base de dades, fr: Fichier de base de données }
 conn.browse: { en: Browse…, es: Examinar…, ca: Examinar…, fr: Parcourir… }
 conn.invalid_file: { en: Name and database file are required, es: El nombre y el fichero son obligatorios, ca: El nom i el fitxer són obligatoris, fr: Le nom et le fichier sont requis }
+schema.length: { en: Length, es: Longitud, ca: Longitud, fr: Longueur }
+schema.signedness: { en: Signed/Unsigned, es: Con/sin signo, ca: Amb/sense signe, fr: Signé/non signé }
+schema.key: { en: Key, es: Clave, ca: Clau, fr: Clé }
+schema.expression: { en: Expression, es: Expresión, ca: Expressió, fr: Expression }
+schema.move_up: { en: Move up, es: Mover arriba, ca: Mou amunt, fr: Monter }
+schema.move_down: { en: Move down, es: Mover abajo, ca: Mou avall, fr: Descendre }
+schema.view_create: { en: CREATE TABLE, es: CREATE TABLE, ca: CREATE TABLE, fr: CREATE TABLE }
+schema.view_alter: { en: Changes as ALTER TABLE, es: Cambios como ALTER TABLE, ca: Canvis com ALTER TABLE, fr: Modifications en ALTER TABLE }
+schema.no_changes: { en: No pending changes, es: No hay cambios pendientes, ca: No hi ha canvis pendents, fr: Aucune modification en attente }
+schema.maintenance: { en: Maintenance, es: Mantenimiento, ca: Manteniment, fr: Maintenance }
+schema.no_indexes: { en: No indexes found, es: No hay índices, ca: No hi ha índexs, fr: Aucun index }
+schema.no_foreign_keys: { en: No foreign keys found, es: No hay claves foráneas, ca: No hi ha claus foranes, fr: Aucune clé étrangère }
+schema.ref_table: { en: Referenced table, es: Tabla referenciada, ca: Taula referenciada, fr: Table référencée }
+schema.ref_columns: { en: Referenced columns, es: Columnas referenciadas, ca: Columnes referenciades, fr: Colonnes référencées }
+schema.save_changes: { en: Save changes, es: Guardar cambios, ca: Desar els canvis, fr: Enregistrer les modifications }
+maintenance.run: { en: Run, es: Ejecutar, ca: Executa, fr: Lancer }
+maintenance.result: { en: Result, es: Resultado, ca: Resultat, fr: Résultat }
+maintenance.analyze: { en: Update table statistics, es: Actualizar las estadísticas de la tabla, ca: Actualitza les estadístiques de la taula, fr: Mettre à jour les statistiques de la table }
+maintenance.optimize: { en: Defragment and reclaim space, es: Desfragmentar y recuperar espacio, ca: Desfragmenta i recupera espai, fr: Défragmenter et récupérer de l’espace }
+maintenance.check: { en: Check the table for errors, es: Comprobar si la tabla tiene errores, ca: Comprova si la taula té errors, fr: Vérifier les erreurs de la table }
+maintenance.repair: { en: Repair a corrupted table, es: Reparar una tabla dañada, ca: Repara una taula malmesa, fr: Réparer une table corrompue }
+maintenance.vacuum: { en: Reclaim unused space, es: Recuperar el espacio sin usar, ca: Recupera l’espai sense usar, fr: Récupérer l’espace inutilisé }
+maintenance.reindex: { en: Rebuild the indexes, es: Reconstruir los índices, ca: Reconstrueix els índexs, fr: Reconstruire les index }

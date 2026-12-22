@@ -42,6 +42,25 @@ pub async fn password(connection: String) -> Option<String> {
         .flatten()
 }
 
+/// Removes the stored password for a connection. Deleting an entry that does
+/// not exist is not an error, so callers never see a `NoEntry` failure.
+pub async fn delete_password(connection: String) -> Result<()> {
+    let removed = RUNTIME.spawn_blocking(move || {
+        keyring::Entry::new(KEYRING_SERVICE, &connection).and_then(|entry| {
+            match entry.delete_credential() {
+                Ok(()) => Ok(()),
+                Err(keyring::Error::NoEntry) => Ok(()),
+                Err(error) => Err(error),
+            }
+        })
+    });
+    match removed.await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(error)) => Err(Error::Invalid(error.to_string())),
+        Err(error) => Err(Error::Invalid(error.to_string())),
+    }
+}
+
 pub async fn set_password(connection: String, password: String) -> Result<()> {
     let stored = RUNTIME.spawn_blocking(move || {
         keyring::Entry::new(KEYRING_SERVICE, &connection)?.set_password(&password)

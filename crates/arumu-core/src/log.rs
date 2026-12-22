@@ -5,11 +5,15 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+use chrono::{Local, NaiveTime};
+
 const CAPACITY: usize = 500;
 const MAX_SQL_CHARS: usize = 300;
 
 #[derive(Debug, Clone)]
 pub struct LogLine {
+    /// When it finished, on this computer's clock.
+    pub time: NaiveTime,
     pub sql: String,
     pub duration: Duration,
     pub error: Option<String>,
@@ -28,6 +32,7 @@ pub(crate) fn record(sql: &str, duration: Duration, error: Option<String>) {
         lines.pop_front();
     }
     lines.push_back(LogLine {
+        time: Local::now().time(),
         sql: sql[..end].to_owned(),
         duration,
         error,

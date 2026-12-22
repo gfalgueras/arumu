@@ -1,7 +1,9 @@
 // No console window beside the application on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod assets;
 mod backend;
+mod column_type;
 mod completion;
 mod connection_form;
 mod data_view;
@@ -9,6 +11,7 @@ mod filters;
 mod grid;
 mod history_panel;
 mod import_dialog;
+mod look;
 mod panels;
 mod query_tabs;
 mod query_view;
@@ -25,11 +28,22 @@ mod workspace;
 
 use arumu_core::storage::Storage;
 use gpui::{AppContext as _, KeyBinding, Menu, MenuItem, SharedString, WindowOptions, actions};
-use gpui_component::Root;
+use gpui_component::{Root, TitleBar};
 
 rust_i18n::i18n!("locales", fallback = "en");
 
-actions!(arumu, [RunAll, RunStatement, NewTab, CloseTab, Quit]);
+actions!(
+    arumu,
+    [
+        RunAll,
+        RunStatement,
+        NewTab,
+        CloseTab,
+        Reload,
+        EditSelected,
+        Quit
+    ]
+);
 
 /// Translates a key from `locales/app.yml`.
 fn tr(key: &str) -> SharedString {
@@ -45,10 +59,11 @@ fn main() {
     let settings = storage.settings().unwrap_or_default();
 
     gpui_platform::application()
-        .with_assets(gpui_kit_assets::Assets)
+        .with_assets(assets::Assets)
         .run(move |cx| {
             gpui_component::init(cx);
             settings::apply_language(&settings);
+            settings::install_theme(cx);
             settings::apply_theme(&settings.theme, None, cx);
             settings::bind_keys(None, &settings.hotkeys, cx);
             // On macOS an application has to offer this itself.
@@ -65,9 +80,11 @@ fn main() {
             })
             .detach();
 
+            // The title bar is drawn by the application: GNOME on Wayland has no server-side
+            // decorations, so without it the window has no close button.
             let options = WindowOptions {
                 app_id: Some("arumu".into()),
-                ..Default::default()
+                ..TitleBar::window_options()
             };
             cx.spawn(async move |cx| {
                 let window = cx.update(|cx| {

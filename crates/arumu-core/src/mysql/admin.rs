@@ -8,7 +8,7 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row};
 
 use super::{MySqlDriver, optional_string, string, to_rows};
-use crate::admin::{Cancellation, FOREIGN_KEY_RULES};
+use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TypeFamily};
 use crate::{
     Admin, CancelHandle, ColumnInfo, Dialect, Error, ForeignKey, IndexInfo, IndexKind, Position,
     Result, Rows, SchemaChange, Value, log,
@@ -462,6 +462,61 @@ impl Admin for MySqlDriver {
 
     fn maintenance_operations(&self) -> &'static [&'static str] {
         &["ANALYZE", "OPTIMIZE", "CHECK", "REPAIR"]
+    }
+
+    fn column_types(&self) -> &'static [TypeFamily] {
+        const fn family(name: &'static str, types: &'static [&'static str]) -> TypeFamily {
+            TypeFamily { name, types }
+        }
+        const TYPES: &[TypeFamily] = &[
+            family(
+                "Integer",
+                &["TINYINT", "SMALLINT", "MEDIUMINT", "INT", "BIGINT", "BIT"],
+            ),
+            family("Real", &["DECIMAL", "FLOAT", "DOUBLE"]),
+            family(
+                "Text",
+                &[
+                    "CHAR",
+                    "VARCHAR",
+                    "TINYTEXT",
+                    "TEXT",
+                    "MEDIUMTEXT",
+                    "LONGTEXT",
+                ],
+            ),
+            family(
+                "Binary",
+                &[
+                    "BINARY",
+                    "VARBINARY",
+                    "TINYBLOB",
+                    "BLOB",
+                    "MEDIUMBLOB",
+                    "LONGBLOB",
+                ],
+            ),
+            family("Time", &["DATE", "DATETIME", "TIMESTAMP", "TIME", "YEAR"]),
+            family(
+                "Geometry",
+                &[
+                    "GEOMETRY",
+                    "POINT",
+                    "LINESTRING",
+                    "POLYGON",
+                    "MULTIPOINT",
+                    "MULTILINESTRING",
+                    "MULTIPOLYGON",
+                    "GEOMETRYCOLLECTION",
+                ],
+            ),
+            family("Other", &["ENUM", "SET", "JSON"]),
+        ];
+        TYPES
+    }
+
+    fn supports_unsigned(&self) -> bool {
+        true
     }
 
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>> {

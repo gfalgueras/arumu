@@ -13,7 +13,7 @@ use tokio_postgres::types::private::BytesMut;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
-use crate::admin::{Cancellation, FOREIGN_KEY_RULES};
+use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TypeFamily};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
     Admin, CancelHandle, ColumnInfo, ConnectionConfig, Dialect, Driver, Error, ForeignKey,
@@ -842,6 +842,37 @@ impl Admin for PostgresDriver {
 
     fn maintenance_operations(&self) -> &'static [&'static str] {
         &["ANALYZE", "VACUUM", "REINDEX"]
+    }
+
+    fn column_types(&self) -> &'static [TypeFamily] {
+        const fn family(name: &'static str, types: &'static [&'static str]) -> TypeFamily {
+            TypeFamily { name, types }
+        }
+        const TYPES: &[TypeFamily] = &[
+            family(
+                "Integer",
+                &["SMALLINT", "INTEGER", "BIGINT", "SERIAL", "BIGSERIAL"],
+            ),
+            family("Real", &["DECIMAL", "NUMERIC", "REAL", "DOUBLE PRECISION"]),
+            family("Text", &["CHAR", "VARCHAR", "TEXT"]),
+            family("Binary", &["BYTEA"]),
+            family(
+                "Time",
+                &[
+                    "DATE",
+                    "TIME",
+                    "TIMETZ",
+                    "TIMESTAMP",
+                    "TIMESTAMPTZ",
+                    "INTERVAL",
+                ],
+            ),
+            family("Boolean", &["BOOLEAN"]),
+            family("UUID", &["UUID"]),
+            family("JSON", &["JSON", "JSONB"]),
+            family("Network", &["INET", "CIDR", "MACADDR"]),
+        ];
+        TYPES
     }
 
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>> {

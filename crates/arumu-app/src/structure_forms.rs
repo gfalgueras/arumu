@@ -1,7 +1,9 @@
 //! Dialogs that describe one change to a table.
 
 use arumu_core::admin::FOREIGN_KEY_RULES;
-use arumu_core::{ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position, SchemaChange};
+use arumu_core::{
+    ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position, SchemaChange, TypeFamily,
+};
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
@@ -13,6 +15,7 @@ use gpui_component::input::{Input, InputState};
 use gpui_component::select::{SearchableVec, Select, SelectState};
 use gpui_component::{IndexPath, h_flex, v_flex};
 
+use crate::column_type::{self, TypeParts};
 use crate::tr;
 use crate::ui::choices;
 
@@ -106,7 +109,16 @@ pub struct ColumnForm {
     original: Option<ColumnInfo>,
     others: Vec<String>,
     name: Entity<InputState>,
-    column_type: Entity<InputState>,
+    /// The types of the engine, and the one picked.
+    types: Vec<SharedString>,
+    type_choice: Choice,
+    length: Entity<InputState>,
+    unsigned: bool,
+    /// Whether the engine has unsigned numbers, and which of the types are numbers.
+    unsigned_ok: bool,
+    numeric: Vec<String>,
+    /// The type as the column had it, for its spelling and what follows the length.
+    parts: TypeParts,
     default: Entity<InputState>,
     comment: Entity<InputState>,
     collation: Entity<InputState>,
@@ -120,18 +132,52 @@ pub struct ColumnForm {
 impl EventEmitter<Submitted> for ColumnForm {}
 
 impl ColumnForm {
+    /// `index` is the column to change, or `None` to add one, which goes after `after`.
     pub fn new(
         columns: &[ColumnInfo],
         index: Option<usize>,
+        after: Option<usize>,
+        families: &'static [TypeFamily],
+        unsigned_ok: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let original = index.and_then(|i| columns.get(i)).cloned();
+        // A new column is an integer called `new_column_N`, as in the Electron editor.
+        let integer = families
+            .iter()
+            .flat_map(|family| family.types.iter())
+            .find(|t| t.starts_with("INT"))
+            .copied()
+            .unwrap_or("INT");
         let shown = original.clone().unwrap_or_else(|| ColumnInfo {
-            column_type: "varchar(255)".into(),
+            name: format!("new_column_{}", columns.len() + 1),
+            column_type: integer.to_lowercase(),
             nullable: true,
             ..Default::default()
         });
+        let parts = column_type::split(&shown.column_type);
+        let mut types: Vec<SharedString> = families
+            .iter()
+            .flat_map(|family| family.types.iter())
+            .map(|t| SharedString::from(*t))
+            .collect();
+        let at = match types
+            .iter()
+            .position(|t| t.eq_ignore_ascii_case(&parts.base))
+        {
+            Some(at) => at,
+            None => {
+                types.push(parts.base.to_uppercase().into());
+                types.len() - 1
+            }
+        };
+        let numeric = families
+            .iter()
+            .filter(|family| matches!(family.name, "Integer" | "Real"))
+            .flat_map(|family| family.types.iter())
+            .map(|t| t.to_string())
+            .collect();
         let others: Vec<String> = columns
             .iter()
             .enumerate()
@@ -144,14 +190,25 @@ impl ColumnForm {
             SharedString::from(rust_i18n::t!("schema.position_after", column = name).to_string())
         }));
         let (expression, stored) = shown.generated.clone().unwrap_or_default();
+        // Where a new column goes: after the one that was selected.
+        let position = match (index, after) {
+            (None, Some(after)) if after < others.len() => 2 + after,
+            _ => 0,
+        };
         ColumnForm {
             name: input(&shown.name, window, cx),
-            column_type: input(&shown.column_type, window, cx),
+            type_choice: choice(types.clone(), at, window, cx),
+            types,
+            length: input(&parts.length, window, cx),
+            unsigned: parts.unsigned,
+            unsigned_ok,
+            numeric,
+            parts,
             default: input(shown.default.as_deref().unwrap_or(""), window, cx),
             comment: input(&shown.comment, window, cx),
             collation: input(shown.collation.as_deref().unwrap_or(""), window, cx),
             expression: input(&expression, window, cx),
-            position: choice(positions, 0, window, cx),
+            position: choice(positions, position, window, cx),
             nullable: shown.nullable,
             auto_increment: shown.extra.to_ascii_lowercase().contains("auto_increment"),
             stored,
@@ -160,8 +217,22 @@ impl ColumnForm {
         }
     }
 
+    /// Whether the type picked can be unsigned, and the engine has that.
+    fn can_be_unsigned(&self, cx: &Context<Self>) -> bool {
+        let picked = &self.types[selected(&self.type_choice, cx)];
+        self.unsigned_ok && self.numeric.iter().any(|t| t.eq_ignore_ascii_case(picked))
+    }
+
     fn submit(&mut self, cx: &mut Context<Self>) {
         let text = |input: &Entity<InputState>| input.read(cx).value().trim().to_owned();
+        // The spelling the column had, unless another type was picked.
+        let picked = self.types[selected(&self.type_choice, cx)].to_string();
+        let column_type = column_type::compose(
+            &self.parts,
+            &picked,
+            &text(&self.length),
+            self.unsigned && self.can_be_unsigned(cx),
+        );
         let filled = |value: String| (!value.is_empty()).then_some(value);
         let mut extra = self
             .original
@@ -175,7 +246,7 @@ impl ColumnForm {
         }
         let column = ColumnInfo {
             name: text(&self.name),
-            column_type: text(&self.column_type),
+            column_type,
             nullable: self.nullable,
             primary_key: false,
             default: filled(text(&self.default)),
@@ -208,8 +279,21 @@ impl Render for ColumnForm {
             .child(
                 h_flex()
                     .gap_2()
+                    .items_end()
                     .child(field("schema.name", Input::new(&self.name)).flex_1())
-                    .child(field("schema.type", Input::new(&self.column_type)).flex_1()),
+                    .child(field("schema.type", Select::new(&self.type_choice)).flex_1())
+                    .child(field("schema.length", Input::new(&self.length)).w(px(110.)))
+                    .children(self.can_be_unsigned(cx).then(|| {
+                        div().pb_2().child(
+                            Checkbox::new("unsigned")
+                                .label("UNSIGNED")
+                                .checked(self.unsigned)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.unsigned = *checked;
+                                    cx.notify();
+                                })),
+                        )
+                    })),
             )
             .child(
                 h_flex()

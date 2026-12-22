@@ -51,6 +51,20 @@ async fn journey(driver: &Connection, db: &str) {
         names.sort();
         names
     };
+    // Every engine offers the types the picker needs, and each type once.
+    let types: Vec<&str> = driver
+        .column_types()
+        .iter()
+        .flat_map(|family| family.types.iter().copied())
+        .collect();
+    assert!(types.iter().any(|t| t.starts_with("INT")), "{types:?}");
+    assert!(types.contains(&"TEXT"), "{types:?}");
+    let mut unique = types.clone();
+    unique.sort();
+    unique.dedup();
+    assert_eq!(unique.len(), types.len(), "repeated type in {types:?}");
+    assert!(!driver.supports_unsigned());
+
     let tables = driver.tables(db).await.unwrap();
     let mut found: Vec<String> = tables.into_iter().map(|t| t.name).collect();
     found.sort();

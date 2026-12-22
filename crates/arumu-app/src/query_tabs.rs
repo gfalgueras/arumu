@@ -11,11 +11,12 @@ use gpui::{
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tab::{Tab, TabBar};
-use gpui_component::{Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_component::{Icon, Selectable as _, Sizable as _, WindowExt as _, h_flex, v_flex};
+use gpui_kit_assets::IconName as KitIcon;
 
 use crate::query_view::{QueryEvent, QueryView, Shared};
-use crate::tr;
 use crate::workspace::{Panel, View, Workspace};
+use crate::{look, tr};
 
 const SAVE_DELAY: Duration = Duration::from_secs(1);
 /// The views before the query tabs, with their `activeTab` in `state.json`.
@@ -263,10 +264,19 @@ impl Workspace {
         let fixed: Vec<Tab> = FIXED
             .iter()
             .map(|(view, _, label)| {
+                // A server for the views of the server, a table for those of the table.
+                let icon = match view {
+                    View::Processes | View::Variables => KitIcon::Server,
+                    _ => KitIcon::Table,
+                };
                 let view = view.clone();
-                Tab::new().label(tr(label)).on_click(
-                    cx.listener(move |this, _, window, cx| this.activate(view.clone(), window, cx)),
-                )
+                Tab::new()
+                    .px_3()
+                    .prefix(Icon::new(icon).size(px(12.)).text_color(look::blue(cx)))
+                    .label(tr(label))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.activate(view.clone(), window, cx)
+                    }))
             })
             .collect();
         let queries: Vec<Tab> = self
@@ -276,12 +286,14 @@ impl Workspace {
             .map(|(index, tab)| {
                 let (id, closed) = (tab.id.clone(), tab.id.clone());
                 Tab::new()
+                    .pl_3()
+                    .pr_1()
                     .label(tab.name.clone())
                     .suffix(
                         Button::new(("close-tab", index))
                             .ghost()
                             .xsmall()
-                            .label("✕")
+                            .icon(KitIcon::X)
                             .tooltip(tr("tabs.close"))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
@@ -298,14 +310,25 @@ impl Workspace {
             })
             .collect();
         let panels = [
-            (Panel::History, "history", "history.title"),
-            (Panel::Snippets, "snippets", "snippets.title"),
-            (Panel::Log, "log", "log.title"),
+            (
+                Panel::History,
+                "history",
+                "history.title",
+                KitIcon::RotateCcwClock,
+            ),
+            (
+                Panel::Snippets,
+                "snippets",
+                "snippets.title",
+                KitIcon::Bookmark,
+            ),
+            (Panel::Log, "log", "log.title", KitIcon::FileText),
         ]
-        .map(|(panel, id, label)| {
+        .map(|(panel, id, label, icon)| {
             Button::new(id)
                 .ghost()
                 .small()
+                .icon(icon)
                 .label(tr(label))
                 .selected(self.panel == Some(panel))
                 .on_click(
@@ -313,6 +336,7 @@ impl Workspace {
                 )
         });
         TabBar::new("main-tabs")
+            .underline()
             .selected_index(selected)
             .children(fixed)
             .children(queries)
@@ -324,7 +348,7 @@ impl Workspace {
                         Button::new("new-tab")
                             .ghost()
                             .small()
-                            .label("+")
+                            .icon(KitIcon::Plus)
                             .tooltip(tr("tabs.new"))
                             .on_click(cx.listener(|this, _, window, cx| this.add_tab(window, cx))),
                     )

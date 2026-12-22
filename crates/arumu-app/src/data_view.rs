@@ -22,12 +22,14 @@ use gpui_component::notification::Notification;
 use gpui_component::table::{TableEvent, TableState};
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
+use gpui_kit_assets::IconName as KitIcon;
+
 use crate::filters::{Changed, FilterBar};
 use crate::grid::{CellAction, CellEditor, Grid};
 use crate::import_dialog::{Import, ImportDialog};
 use crate::row_form::{NewRow, RowForm};
 use crate::ui::{notify_error, striped_table};
-use crate::{backend, tr};
+use crate::{EditSelected, backend, tr};
 
 const PAGE_SIZE: u64 = 500;
 
@@ -304,6 +306,17 @@ impl DataView {
         self.load(window, cx);
     }
 
+    fn edit_selected(&mut self, _: &EditSelected, window: &mut Window, cx: &mut Context<Self>) {
+        // The key also reaches here from a cell's input and from its menu.
+        let focused = self.grid.focus_handle(cx).is_focused(window);
+        match self.grid.read(cx).selected_cell() {
+            Some((row, column)) if focused => {
+                self.edit_in_place(row, column, None, window, cx);
+            }
+            _ => cx.propagate(),
+        }
+    }
+
     pub(crate) fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = &self.source else { return };
         let driver = source.driver.clone();
@@ -363,11 +376,25 @@ impl DataView {
                             source.columns = columns;
                         }
                         let sort = this.sort.clone();
+                        // An input that goes away takes the focus with it.
+                        if this.grid.read(cx).delegate().editor.is_some() {
+                            this.grid.focus_handle(cx).focus(window, cx);
+                        }
                         this.grid.update(cx, |grid, cx| {
+                            // The same place stays selected, to go on from there.
+                            let selected = grid.selected_cell();
                             grid.delegate_mut().set(page.data, sort.as_ref());
                             grid.delegate_mut().quick = quick;
                             grid.clear_selection(cx);
                             grid.refresh(cx);
+                            let data = &grid.delegate().data;
+                            let (rows, columns) = (data.rows.len(), data.columns.len());
+                            if let Some((row, column)) = selected
+                                && row < rows
+                                && column < columns
+                            {
+                                grid.set_selected_cell(row, column, cx);
+                            }
                         });
                     }
                     Err(error) => this.error = Some(error.to_string().into()),
@@ -669,12 +696,19 @@ impl DataView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let deletes = matches!(edit, RowEdit::Delete { .. });
         cx.spawn_in(window, async move |this, cx| {
             let result =
                 backend::run(async move { driver.apply_row_edit(&database, &table, &edit).await })
                     .await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(_) => this.load(window, cx),
+                Ok(_) => {
+                    // Another row is about to take the place of the deleted one.
+                    if deletes {
+                        this.grid.update(cx, |grid, cx| grid.clear_selection(cx));
+                    }
+                    this.load(window, cx);
+                }
                 Err(error) => window.push_notification(Notification::error(error.to_string()), cx),
             });
         })
@@ -978,18 +1012,33 @@ impl Render for DataView {
                     .gap_2()
                     .child(div().flex_1().child(Input::new(&self.filter)))
                     .child(
-                        Button::new("add-row").label(tr("data.add_row")).on_click(
-                            cx.listener(|this, _, window, cx| this.open_insert(window, cx)),
-                        ),
+                        Button::new("add-row")
+                            .primary()
+                            .icon(KitIcon::Plus)
+                            .label(tr("data.add_row"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.open_insert(window, cx)),
+                            ),
                     )
-                    .child(Button::new("import").label(tr("data.import")).on_click(
-                        cx.listener(|this, _, window, cx| this.choose_import(window, cx)),
-                    ))
-                    .child(Button::new("export").label(tr("data.export")).on_click(
-                        cx.listener(|this, _, window, cx| this.choose_export(window, cx)),
-                    ))
+                    .child(
+                        Button::new("import")
+                            .icon(KitIcon::Upload)
+                            .label(tr("data.import"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.choose_import(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("export")
+                            .icon(KitIcon::Download)
+                            .label(tr("data.export"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.choose_export(window, cx)),
+                            ),
+                    )
                     .child(
                         Button::new("refresh")
+                            .icon(KitIcon::RefreshCw)
                             .label(tr("data.refresh"))
                             .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
                     ),
@@ -1004,6 +1053,8 @@ impl Render for DataView {
             }))
             .child(
                 div()
+                    .key_context("DataGrid")
+                    .on_action(cx.listener(Self::edit_selected))
                     .flex_1()
                     .min_h_0()
                     .child(striped_table(&self.grid, window, cx)),
@@ -1016,7 +1067,8 @@ impl Render for DataView {
                     .child(div().text_sm().child(status))
                     .child(
                         Button::new("first")
-                            .label("«")
+                            .ghost()
+                            .icon(KitIcon::ChevronsLeft)
                             .disabled(self.loading || self.page == 0)
                             .on_click(
                                 cx.listener(|this, _, window, cx| this.go_to_page(0, window, cx)),
@@ -1024,7 +1076,9 @@ impl Render for DataView {
                     )
                     .child(
                         Button::new("previous")
-                            .label(tr("data.previous"))
+                            .ghost()
+                            .icon(KitIcon::ChevronLeft)
+                            .tooltip(tr("data.previous"))
                             .disabled(self.loading || self.page == 0)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.go_to_page(this.page.saturating_sub(1), window, cx)
@@ -1032,7 +1086,9 @@ impl Render for DataView {
                     )
                     .child(
                         Button::new("next")
-                            .label(tr("data.next"))
+                            .ghost()
+                            .icon(KitIcon::ChevronRight)
+                            .tooltip(tr("data.next"))
                             .disabled(self.loading || to >= self.total)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.go_to_page(this.page + 1, window, cx)
@@ -1040,7 +1096,8 @@ impl Render for DataView {
                     )
                     .child(
                         Button::new("last")
-                            .label("»")
+                            .ghost()
+                            .icon(KitIcon::ChevronsRight)
                             .disabled(self.loading || to >= self.total)
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.go_to_page(this.last_page(), window, cx)

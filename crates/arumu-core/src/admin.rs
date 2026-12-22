@@ -23,6 +23,13 @@ pub struct ColumnInfo {
     pub generated: Option<(String, bool)>,
 }
 
+/// Column types of one family, as an engine offers them.
+#[derive(Debug, Clone, Copy)]
+pub struct TypeFamily {
+    pub name: &'static str,
+    pub types: &'static [&'static str],
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IndexKind {
     Primary,
@@ -197,6 +204,12 @@ pub trait Admin: Dialect + Send + Sync {
     /// Settings, then runtime counters.
     async fn variables(&self) -> Result<(Rows, Rows)>;
     fn maintenance_operations(&self) -> &'static [&'static str];
+    /// The types a column can be given, by family, for the type picker.
+    fn column_types(&self) -> &'static [TypeFamily];
+    /// Whether integer and real columns can be `unsigned`.
+    fn supports_unsigned(&self) -> bool {
+        false
+    }
     /// Returns what the server answered, one line per message.
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>>;
 }

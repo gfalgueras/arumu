@@ -11,6 +11,8 @@ use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::select::{SearchableVec, Select, SelectEvent, SelectState};
 use gpui_component::{IndexPath, Sizable as _, h_flex};
 
+use gpui_kit_assets::IconName as KitIcon;
+
 use crate::tr;
 
 const OPERATORS: [&str; 10] = [
@@ -190,7 +192,7 @@ impl Render for FilterBar {
                     Button::new(("remove-filter", id))
                         .ghost()
                         .small()
-                        .label("✕")
+                        .icon(KitIcon::X)
                         .on_click(cx.listener(move |this, _, _, cx| this.remove(id, cx))),
                 )
         });

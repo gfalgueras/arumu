@@ -245,10 +245,14 @@ impl TableDelegate for Grid {
             .size_full()
             .flex()
             .items_center();
-        let text = div().w_full().truncate();
+        // `text-xs`, and NULL in italics and a dimmer slate, as in the Electron grid.
+        let text = div().w_full().truncate().text_xs();
         let cell = cell.child(match value.and_then(display) {
             Some(value) => text.child(value),
-            None => text.text_color(cx.theme().muted_foreground).child("NULL"),
+            None => text
+                .italic()
+                .text_color(cx.theme().muted_foreground.opacity(0.7))
+                .child("NULL"),
         });
         let grid = cx.weak_entity();
         cell.context_menu(move |menu, _, cx| cell_menu(&grid, at, menu, cx))

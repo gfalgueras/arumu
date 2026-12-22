@@ -6,15 +6,18 @@ use std::time::Duration;
 use arumu_core::log;
 use arumu_core::storage::{Snippet, Storage};
 use gpui::{
-    AppContext as _, Context, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Task,
-    Window, div, px, uniform_list,
+    App, AppContext as _, Context, EventEmitter, FontWeight, Hsla, InteractiveElement as _,
+    IntoElement, ParentElement as _, Render, SharedString, StatefulInteractiveElement as _,
+    Styled as _, Task, Window, div, px, uniform_list,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme as _, Sizable as _, WindowExt as _, h_flex, v_flex};
 
+use gpui_kit_assets::IconName as KitIcon;
+
 use crate::history_panel::Picked;
+use crate::look;
 use crate::tr;
 use crate::ui::{confirm, notify_error};
 
@@ -170,7 +173,7 @@ impl SnippetsPanel {
                 Button::new(("delete-snippet", row))
                     .ghost()
                     .xsmall()
-                    .label("✕")
+                    .icon(KitIcon::X)
                     .tooltip(tr("snippets.delete"))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         cx.stop_propagation();
@@ -221,6 +224,20 @@ impl Render for SnippetsPanel {
     }
 }
 
+/// Marks the statements that change rows, as a small pill: `UPD` amber, `DEL` rose, `INS`
+/// emerald.
+fn change_badge(sql: &str, cx: &App) -> Option<(&'static str, Hsla, Hsla)> {
+    let word = sql.split_whitespace().next()?.to_uppercase();
+    let label = match word.as_str() {
+        "UPDATE" => "UPD",
+        "DELETE" => "DEL",
+        "INSERT" => "INS",
+        _ => return None,
+    };
+    let (text, back) = look::badge(&word, cx)?;
+    Some((label, text, back))
+}
+
 pub struct LogPanel {
     lines: Vec<log::LogLine>,
     version: u64,
@@ -265,21 +282,41 @@ impl LogPanel {
     fn render_line(&self, row: usize, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let line = &self.lines[row];
         let text: Vec<&str> = line.sql.split_whitespace().take(30).collect();
+        let time = line.time.format("%H:%M:%S");
+        let millis = line.duration.as_millis();
         let detail = match &line.error {
-            Some(error) => error.clone(),
-            None => format!("{} ms", line.duration.as_millis()),
+            Some(error) => format!("{time} · {error}"),
+            None => format!("{time} · {millis} ms"),
         };
+        let badge = change_badge(&line.sql, cx);
         v_flex()
             .w_full()
             .h(px(40.))
             .px_2()
             .justify_center()
             .child(
-                div()
-                    .truncate()
+                h_flex()
+                    .gap_1()
                     .text_xs()
-                    .font_family(cx.theme().mono_font_family.clone())
-                    .child(text.join(" ")),
+                    .children(badge.map(|(label, color, back)| {
+                        div()
+                            .px_1()
+                            .rounded(px(4.))
+                            .bg(back)
+                            .text_color(color)
+                            .text_size(px(9.))
+                            .font_weight(FontWeight::BOLD)
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(label)
+                    }))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .font_family(cx.theme().mono_font_family.clone())
+                            .child(text.join(" ")),
+                    ),
             )
             .child(
                 div()
