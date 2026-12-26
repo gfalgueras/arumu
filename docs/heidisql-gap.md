@@ -63,7 +63,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] D5. Find and replace in the editor (built into the editor component)
 - [x] D6. Several result sets of a script, one tab each (already there)
 - [x] D7. Bind parameters (`:name`) asked in a dialog
-- [x] D8. Insert SQL functions and keywords from a menu
+- [x] D8. Insert SQL functions from a menu (keywords come from completion)
 - [x] D9. Query helpers: generate SELECT, INSERT, UPDATE, DELETE for the table in the tree (CREATE is "Copy CREATE")
 - [x] D10. Run with "continue after errors" (Electron parity), per tab
 - [ ] D11. Word wrap, zoom, show whitespace
@@ -76,7 +76,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] E1. Run SQL file (without opening it in the editor), with progress (database menu)
 - [x] E2. Export database as SQL (several tables, structure/data/drop options, to a file)
 - [x] E2b. Export to the clipboard or to one file per table
-- [ ] E2c. Options for the dump (create database, rows per INSERT)
+- [x] E2c. Options for the dump (create database, rows per INSERT)
 - [ ] E3. Insert files into table (load files as blobs)
 - [ ] E4. Find text on the server (search all tables of a database)
 - [ ] E5. Bulk table editor (change engine/collation/comment of several tables)

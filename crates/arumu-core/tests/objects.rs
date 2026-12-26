@@ -147,9 +147,8 @@ async fn tables(driver: &Connection, db: &str) {
     let mut dump = Vec::new();
     let finished = std::sync::atomic::AtomicUsize::new(0);
     let options = transfer::DumpOptions {
-        structure: true,
-        data: true,
-        drop: true,
+        rows_per_insert: 2,
+        ..Default::default()
     };
     let tables = vec!["pets".to_owned()];
     let rows = transfer::dump(&**driver, db, &tables, options, &finished, &mut dump)
@@ -161,6 +160,9 @@ async fn tables(driver: &Connection, db: &str) {
     );
     let text = String::from_utf8(dump).unwrap();
     assert!(text.contains("DROP TABLE IF EXISTS"), "{text}");
+    // Two rows to an INSERT: three rows take two statements.
+    assert_eq!(text.matches("INSERT INTO").count(), 2, "{text}");
+    assert!(!text.contains("CREATE DATABASE"), "{text}");
     let before = driver.columns(db, "pets").await.unwrap();
     let statements: Vec<String> = sql::split_statements(&text, driver.syntax())
         .into_iter()
@@ -188,6 +190,22 @@ async fn tables(driver: &Connection, db: &str) {
     assert!(
         data.contains("INSERT INTO") && !data.contains("CREATE"),
         "{data}"
+    );
+    // A dump can start with the database, where the engine has them to switch to.
+    let mut with_db = Vec::new();
+    let named = transfer::DumpOptions {
+        create_database: true,
+        structure: false,
+        ..options
+    };
+    transfer::dump(&**driver, db, &tables, named, &finished, &mut with_db)
+        .await
+        .unwrap();
+    let with_db = String::from_utf8(with_db).unwrap();
+    assert_eq!(
+        with_db.contains("CREATE DATABASE IF NOT EXISTS"),
+        driver.syntax() == sql::Syntax::MySql,
+        "{with_db}"
     );
     // Several columns sort together, each in its own direction.
     go(vec!["INSERT INTO pets VALUES (4, 'rex')".into()])

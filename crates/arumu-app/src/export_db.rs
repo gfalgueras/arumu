@@ -7,7 +7,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use arumu_core::transfer::{DumpOptions, dump};
+use arumu_core::sql::Syntax;
+use arumu_core::transfer::{DUMP_BATCH, DumpOptions, dump};
 use arumu_core::{Connection, Result};
 use gpui::{
     ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
@@ -22,6 +23,9 @@ use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex,
 
 use crate::structure_forms::{Choice, choice, field, selected};
 use crate::{backend, tr};
+
+/// The numbers of rows per INSERT to choose from.
+const ROWS_PER_INSERT: [usize; 5] = [1, 10, 100, 500, 1000];
 
 const REFRESH: Duration = Duration::from_millis(100);
 
@@ -49,6 +53,8 @@ pub struct ExportDatabase {
     structure: bool,
     data: bool,
     drop: bool,
+    create_database: bool,
+    rows: Choice,
     finished: Arc<AtomicUsize>,
     selected: usize,
     pub(crate) state: State,
@@ -69,6 +75,19 @@ impl ExportDatabase {
             structure: true,
             data: true,
             drop: true,
+            create_database: false,
+            rows: choice(
+                ROWS_PER_INSERT
+                    .iter()
+                    .map(|n| SharedString::from(n.to_string()))
+                    .collect(),
+                ROWS_PER_INSERT
+                    .iter()
+                    .position(|&n| n == DUMP_BATCH)
+                    .unwrap_or(0),
+                window,
+                cx,
+            ),
             finished: Arc::new(AtomicUsize::new(0)),
             selected: 0,
             destination: choice(
@@ -163,6 +182,9 @@ impl ExportDatabase {
             structure: self.structure,
             data: self.data,
             drop: self.drop,
+            create_database: self.create_database,
+            rows_per_insert: ROWS_PER_INSERT
+                [selected(&self.rows, cx).min(ROWS_PER_INSERT.len() - 1)],
         };
         let finished = self.finished.clone();
         cx.notify();
@@ -346,7 +368,16 @@ impl ExportDatabase {
                         "export_db.drop",
                         self.drop,
                         |this, on| this.drop = on,
-                    )),
+                    ))
+                    .children((self.driver.syntax() == Syntax::MySql).then(|| {
+                        option(
+                            "export-database",
+                            "export_db.create_database",
+                            self.create_database,
+                            |this, on| this.create_database = on,
+                        )
+                    }))
+                    .child(field("export_db.rows_per_insert", Select::new(&self.rows))),
             )
             .child(
                 h_flex().justify_end().child(

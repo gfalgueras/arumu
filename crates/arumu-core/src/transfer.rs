@@ -97,10 +97,26 @@ pub struct DumpOptions {
     pub data: bool,
     /// `DROP TABLE IF EXISTS` before each `CREATE`.
     pub drop: bool,
+    /// `CREATE DATABASE IF NOT EXISTS` and `USE`, where the engine has databases to switch to.
+    pub create_database: bool,
+    /// How many rows one `INSERT` carries.
+    pub rows_per_insert: usize,
 }
 
-/// How many rows one `INSERT` of a dump carries.
-const DUMP_BATCH: usize = 100;
+impl Default for DumpOptions {
+    fn default() -> Self {
+        DumpOptions {
+            structure: true,
+            data: true,
+            drop: true,
+            create_database: false,
+            rows_per_insert: DUMP_BATCH,
+        }
+    }
+}
+
+/// How many rows one `INSERT` of a dump carries, unless told otherwise.
+pub const DUMP_BATCH: usize = 100;
 
 /// Writes `tables` of `database` as a script that makes them again, and returns the number of
 /// rows written. `finished` counts the tables done, for a progress bar.
@@ -123,6 +139,10 @@ pub async fn dump<D: Driver + ?Sized>(
     if mysql {
         writeln!(out, "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;\n")?;
     }
+    if options.create_database && mysql {
+        let name = driver.escape_identifier(database);
+        writeln!(out, "CREATE DATABASE IF NOT EXISTS {name};\nUSE {name};\n")?;
+    }
     let mut rows = 0;
     for table in tables {
         let name = driver.escape_identifier(table);
@@ -140,7 +160,8 @@ pub async fn dump<D: Driver + ?Sized>(
             )?;
         }
         if options.data {
-            rows += dump_rows(driver, database, table, &name, out).await?;
+            let batch = options.rows_per_insert.max(1);
+            rows += dump_rows(driver, database, table, &name, batch, out).await?;
         }
         writeln!(out)?;
         finished.fetch_add(1, Ordering::Relaxed);
@@ -152,12 +173,13 @@ pub async fn dump<D: Driver + ?Sized>(
     Ok(rows)
 }
 
-/// The rows of a table as `INSERT`s of [`DUMP_BATCH`] rows each, a page read at a time.
+/// The rows of a table as `INSERT`s of `batch` rows each, a page read at a time.
 async fn dump_rows<D: Driver + ?Sized>(
     driver: &D,
     database: &str,
     table: &str,
     name: &str,
+    batch: usize,
     out: &mut (impl Write + Send),
 ) -> Result<u64> {
     let mut query = TableQuery {
@@ -176,7 +198,7 @@ async fn dump_rows<D: Driver + ?Sized>(
             .iter()
             .map(|c| driver.escape_identifier(c))
             .collect();
-        for batch in page.data.rows.chunks(DUMP_BATCH) {
+        for batch in page.data.rows.chunks(batch) {
             let lines: Vec<String> = batch
                 .iter()
                 .map(|row| {
