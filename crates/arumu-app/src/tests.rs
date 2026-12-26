@@ -1116,6 +1116,31 @@ fn delete_the_rows_marked_with_the_keyboard_and_a_click(cx: &mut TestAppContext)
     cx.simulate_click(middle.center(), ctrl);
     assert_eq!(marked(cx), [0, 2]);
 
+    // Copying from one of them copies both, as numbers where the column holds them.
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.act(
+                crate::grid::CellAction::CopyRows(arumu_core::format::RowFormat::Json),
+                0,
+                1,
+                window,
+                cx,
+            )
+        })
+    });
+    let copied = cx
+        .read(|cx| cx.read_from_clipboard().and_then(|item| item.text()))
+        .expect("something was copied");
+    assert!(
+        copied.contains("\"id\": 1,") && copied.contains("\"id\": 3,"),
+        "{copied}"
+    );
+    assert!(!copied.contains("\"id\": 2"), "{copied}");
+    assert!(
+        copied.contains("\"name\": \"ana\"") || copied.contains("\"name\": null"),
+        "{copied}"
+    );
+
     // Deleting from one of them deletes both.
     cx.update(|window, cx| {
         data.update(cx, |this, cx| {

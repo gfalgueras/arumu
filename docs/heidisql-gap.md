@@ -39,7 +39,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 ## C. Table data (grid)
 
 - [x] C1. Select several rows (shift/ctrl click) and delete them together
-- [ ] C2. Copy selected rows as CSV, JSON, HTML, Markdown, SQL INSERT, LaTeX, Wiki
+- [x] C2. Copy selected rows as CSV, JSON, HTML, Markdown, SQL INSERT, LaTeX, Wiki
 - [ ] C3. Duplicate row
 - [ ] C4. Quick filter from a cell (equal, not equal, like, greater, less, is null)
 - [ ] C5. Choose which columns to show

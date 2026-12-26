@@ -4,6 +4,7 @@
 pub mod admin;
 pub mod driver;
 pub mod error;
+pub mod format;
 pub mod log;
 pub mod mysql;
 pub mod postgres;

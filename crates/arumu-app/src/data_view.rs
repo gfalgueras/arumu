@@ -7,13 +7,14 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use arumu_core::format::RowFormat;
 use arumu_core::sql::Syntax;
 use arumu_core::transfer::{self, ExportFormat};
 use arumu_core::{CellValue, ColumnInfo, Connection, RowEdit, Sort, TableQuery, Value};
 use gpui::{
-    AppContext as _, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, Styled as _, Subscription,
-    WeakEntity, Window, div, px,
+    AppContext as _, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, Styled as _,
+    Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -526,6 +527,7 @@ impl DataView {
                     _ => window.push_notification(Notification::warning(tr("data.no_key")), cx),
                 }
             }
+            CellAction::CopyRows(format) => self.copy_rows(row, format, window, cx),
             CellAction::DeleteRow => {
                 let rows = self.grid.read(cx).delegate().rows_for(row);
                 let keys: Option<Vec<_>> = rows.iter().map(|&row| self.key_of(row, cx)).collect();
@@ -541,6 +543,49 @@ impl DataView {
                 }
             }
         }
+    }
+
+    /// Copies the rows an action on `row` is for, written in `format`.
+    fn copy_rows(
+        &mut self,
+        row: usize,
+        format: RowFormat,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = &self.source else { return };
+        let grid = self.grid.read(cx);
+        let delegate = grid.delegate();
+        let rows = delegate.rows_for(row);
+        let data = &delegate.data;
+        let selected: Vec<&[Value]> = rows
+            .iter()
+            .filter_map(|&r| data.rows.get(r).map(|row| row.as_slice()))
+            .collect();
+        // Which of the columns hold numbers, as JSON writes them.
+        let numeric: Vec<bool> = data
+            .columns
+            .iter()
+            .map(|name| {
+                source
+                    .columns
+                    .iter()
+                    .find(|c| c.name == *name)
+                    .is_some_and(|c| arumu_core::format::is_numeric(&c.column_type))
+            })
+            .collect();
+        let text = arumu_core::format::format_rows(
+            &*source.driver,
+            format,
+            &source.table,
+            &data.columns,
+            &numeric,
+            &selected,
+        );
+        cx.write_to_clipboard(ClipboardItem::new_string(text));
+        let count = selected.len();
+        let message = rust_i18n::t!("data.rows_copied", count = count).to_string();
+        window.push_notification(Notification::info(message), cx);
     }
 
     /// Puts an input in the cell, holding `text` or else its value. Enter saves,

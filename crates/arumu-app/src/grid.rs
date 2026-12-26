@@ -3,6 +3,7 @@
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
+use arumu_core::format::RowFormat;
 use arumu_core::{CellValue, Rows, Sort, SortDirection, Value};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -30,6 +31,8 @@ pub enum CellAction {
     Paste,
     Set(CellValue),
     DeleteRow,
+    /// Copies the rows the action is for, written in a format.
+    CopyRows(RowFormat),
 }
 
 /// The cell being edited in place.
@@ -177,7 +180,8 @@ fn cell_menu(
     grid: &WeakEntity<TableState<Grid>>,
     (row, column): (usize, usize),
     menu: PopupMenu,
-    cx: &mut App,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
 ) -> PopupMenu {
     let Some(state) = grid.upgrade() else {
         return menu;
@@ -214,6 +218,28 @@ fn cell_menu(
         menu = menu.item(item(label.clone(), CellAction::Set(value.clone())));
     }
     let rows = delegate.rows_for(row).len();
+    let copy_on_action = on_action.clone();
+    let copy_label = if rows > 1 {
+        rust_i18n::t!("cell.copy_rows_n", count = rows)
+            .to_string()
+            .into()
+    } else {
+        tr("cell.copy_row")
+    };
+    let menu = menu.submenu(copy_label, window, cx, move |mut sub, _, _| {
+        for format in RowFormat::ALL {
+            let on_action = copy_on_action.clone();
+            sub = sub.item(
+                PopupMenuItem::new(format.label()).on_click(move |_, window, cx| {
+                    let on_action = on_action.clone();
+                    window.defer(cx, move |window, cx| {
+                        on_action(CellAction::CopyRows(format), row, column, window, cx)
+                    });
+                }),
+            );
+        }
+        sub
+    });
     let delete = if rows > 1 {
         rust_i18n::t!("edit.delete_rows", count = rows)
             .to_string()
@@ -331,7 +357,7 @@ impl TableDelegate for Grid {
                 .child("NULL"),
         });
         let grid = cx.weak_entity();
-        cell.context_menu(move |menu, _, cx| cell_menu(&grid, at, menu, cx))
+        cell.context_menu(move |menu, window, cx| cell_menu(&grid, at, menu, window, cx))
             .into_any_element()
     }
 
