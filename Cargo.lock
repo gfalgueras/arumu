@@ -281,6 +281,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui-pre",
  "gpui-pre-platform",
+ "jiff 1.1.1",
  "keyring",
  "lsp-types",
  "rust-i18n",

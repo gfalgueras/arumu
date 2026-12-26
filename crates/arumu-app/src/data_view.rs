@@ -20,11 +20,13 @@ use gpui::{
 use gpui_component::Selectable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
+use gpui_component::date_picker::{DatePicker, DatePickerEvent, DatePickerState, DateTime};
 use gpui_component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::select::{SearchableVec, Select, SelectEvent};
 use gpui_component::table::{TableEvent, TableState};
+use gpui_component::time_field::TimePrecision;
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
 use gpui_kit_assets::IconName as KitIcon;
@@ -108,6 +110,32 @@ impl Source {
     }
 }
 
+/// What a date picker has to offer for a column: `Some(true)` if it holds a time of day too.
+fn date_kind(column_type: &str) -> Option<bool> {
+    let kind = column_type.to_ascii_lowercase();
+    if kind.contains("timestamp") || kind.contains("datetime") {
+        Some(true)
+    } else if kind == "date" || kind.starts_with("date ") || kind.starts_with("date(") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+/// The value of a date picker, written as the database reads it.
+fn written_date(value: &DateTime, with_time: bool) -> Option<String> {
+    let value = value.start()?;
+    Some(
+        value
+            .strftime(if with_time {
+                "%Y-%m-%d %H:%M:%S"
+            } else {
+                "%Y-%m-%d"
+            })
+            .to_string(),
+    )
+}
+
 /// Rows read from a table to pick the value of a key from.
 const LOOKUP_ROWS: u64 = 500;
 
@@ -185,6 +213,7 @@ pub struct DataView {
     pub(crate) at_match: usize,
     _subscriptions: Vec<Subscription>,
     pub(crate) lookup_subscription: Option<Subscription>,
+    pub(crate) calendar_subscription: Option<Subscription>,
 }
 
 impl DataView {
@@ -299,6 +328,7 @@ impl DataView {
             at_match: 0,
             _subscriptions: subscriptions,
             lookup_subscription: None,
+            calendar_subscription: None,
         }
     }
 
@@ -614,8 +644,13 @@ impl DataView {
                 key.referenced_columns[0].clone(),
             ))
         });
+        let dated = self
+            .source
+            .as_ref()
+            .and_then(|s| s.columns.iter().find(|c| c.name == name))
+            .and_then(|c| date_kind(&c.column_type));
         let Some((driver, database, table, referenced)) = reference else {
-            return self.open_edit(key, name, current, Vec::new(), window, cx);
+            return self.open_edit((key, name, current), Vec::new(), dated, window, cx);
         };
         cx.spawn_in(window, async move |this, cx| {
             let query = TableQuery {
@@ -632,7 +667,7 @@ impl DataView {
                 |page| lookup_options(&page.data, &referenced),
             );
             let _ = this.update_in(cx, |this, window, cx| {
-                this.open_edit(key, name, current, options, window, cx)
+                this.open_edit((key, name, current), options, dated, window, cx)
             });
         })
         .detach();
@@ -642,10 +677,9 @@ impl DataView {
     /// values the cell can take if it refers to another table.
     fn open_edit(
         &mut self,
-        key: Vec<(String, Value)>,
-        name: String,
-        current: String,
+        (key, name, current): (Vec<(String, Value)>, String, String),
         options: Vec<(String, String)>,
+        dated: Option<bool>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -663,6 +697,37 @@ impl DataView {
                 .collect();
             choice(labels, at.unwrap_or(0), window, cx)
         });
+        // A date column has a calendar, which writes its choice in the memo.
+        let mut calendar = None;
+        self.calendar_subscription = None;
+        if let Some(with_time) = dated {
+            let picker = cx.new(|cx| {
+                let state = DatePickerState::new(window, cx).date_format("%Y-%m-%d");
+                if with_time {
+                    state.time_precision(TimePrecision::Second)
+                } else {
+                    state
+                }
+            });
+            if let Ok(value) = current.trim().parse::<jiff::civil::DateTime>() {
+                picker.update(cx, |picker, cx| picker.set_date_time(value, window, cx));
+            } else if let Ok(value) = current.trim().parse::<jiff::civil::Date>() {
+                let midnight = value.to_datetime(jiff::civil::Time::midnight());
+                picker.update(cx, |picker, cx| picker.set_date_time(midnight, window, cx));
+            }
+            let input = input.clone();
+            self.calendar_subscription = Some(cx.subscribe_in(
+                &picker,
+                window,
+                move |_, _, event: &DatePickerEvent, window, cx| {
+                    let DatePickerEvent::Change(value) = event;
+                    if let Some(text) = written_date(value, with_time) {
+                        input.update(cx, |input, cx| input.set_value(text, window, cx));
+                    }
+                },
+            ));
+            calendar = Some(picker);
+        }
         self.lookup_subscription = lookup.as_ref().map(|lookup| {
             let (input, options) = (input.clone(), options.clone());
             cx.subscribe_in(
@@ -704,6 +769,7 @@ impl DataView {
                 v_flex()
                     .gap_3()
                     .children(lookup.as_ref().map(Select::new))
+                    .children(calendar.as_ref().map(DatePicker::new))
                     .child(Textarea::new(&input))
                     .child(
                         h_flex()
@@ -2052,6 +2118,26 @@ impl Render for DataView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_are_told_by_the_type_of_the_column() {
+        assert_eq!(date_kind("date"), Some(false));
+        assert_eq!(date_kind("DATE"), Some(false));
+        assert_eq!(date_kind("datetime(6)"), Some(true));
+        assert_eq!(date_kind("timestamp without time zone"), Some(true));
+        assert_eq!(date_kind("varchar(10)"), None);
+        assert_eq!(date_kind("update_count"), None);
+        let when = jiff::civil::date(2024, 3, 9).at(1, 2, 3, 0);
+        assert_eq!(
+            written_date(&DateTime::Single(Some(when)), true).as_deref(),
+            Some("2024-03-09 01:02:03")
+        );
+        assert_eq!(
+            written_date(&DateTime::Single(Some(when)), false).as_deref(),
+            Some("2024-03-09")
+        );
+        assert_eq!(written_date(&DateTime::Single(None), true), None);
+    }
 
     #[test]
     fn labels_the_values_of_a_key_with_a_name() {

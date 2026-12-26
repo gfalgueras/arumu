@@ -1528,6 +1528,44 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
                     .contains(&"body".to_owned())
         })
     });
+    // A date column has a calendar in its editor, and a plain one has none.
+    execute(
+        cx,
+        &driver,
+        vec![
+            "CREATE TABLE events (id INTEGER PRIMARY KEY, day DATE)".into(),
+            "INSERT INTO events VALUES (1, '2024-03-09')".into(),
+        ],
+    );
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_table("local".into(), "main".into(), "events".into(), window, cx)
+        })
+    });
+    wait(cx, "the events", |cx| {
+        cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len() == 1)
+    });
+    cx.update(|window, cx| data.update(cx, |this, cx| this.edit_cell(0, 1, window, cx)));
+    cx.run_until_parked();
+    cx.read(|cx| assert!(data.read(cx).calendar_subscription.is_some()));
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_table("local".into(), "main".into(), "notes".into(), window, cx)
+        })
+    });
+    wait(cx, "the notes once more", |cx| {
+        cx.read(|cx| {
+            let d = data.read(cx);
+            !d.loading
+                && d.grid
+                    .read(cx)
+                    .delegate()
+                    .data
+                    .columns
+                    .contains(&"body".to_owned())
+        })
+    });
     // Files become rows: bytes in one column, the name in another.
     execute(
         cx,
