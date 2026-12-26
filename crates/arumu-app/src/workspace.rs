@@ -112,7 +112,7 @@ pub struct Workspace {
     pub(crate) focus: FocusHandle,
     pub(crate) pending_save: Option<Task<()>>,
     pub(crate) rename_subscription: Option<Subscription>,
-    subscriptions: Vec<Subscription>,
+    pub(crate) subscriptions: Vec<Subscription>,
     pub(crate) error: Option<SharedString>,
     /// The connection form last opened.
     pub(crate) form: Option<Entity<ConnectionForm>>,
@@ -125,6 +125,8 @@ pub struct Workspace {
     pub(crate) database_export: Option<Entity<crate::export_db::ExportDatabase>>,
     /// The maintenance window last opened.
     pub(crate) maintenance: Option<Entity<crate::maintenance::Maintenance>>,
+    /// The text search last opened.
+    pub(crate) find_text: Option<Entity<crate::find_text::FindText>>,
     /// The form to rename or copy a table last opened.
     pub(crate) table_name: Option<Entity<crate::object_forms::TableNameForm>>,
     settings_subscription: Option<Subscription>,
@@ -251,6 +253,7 @@ impl Workspace {
             file_run: None,
             database_export: None,
             maintenance: None,
+            find_text: None,
             table_name: None,
             settings_subscription: None,
             close_confirmed: false,

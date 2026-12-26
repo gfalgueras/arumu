@@ -12,6 +12,7 @@ use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 
 use crate::export_db::ExportDatabase;
+use crate::find_text::{FindText, OpenHit};
 use crate::maintenance::Maintenance;
 use crate::object_forms::{DatabaseForm, Run, TableName, TableNameForm};
 use crate::query_view::Target;
@@ -34,6 +35,8 @@ pub(crate) enum TreeAction {
     OpenData,
     OpenStructure,
     CopyName,
+    /// Asks for text and looks for it in every table of the database.
+    FindText,
     /// Lists the tables and views of a database with their rows, size, engine and dates.
     TableDetails,
     /// Writes the name, quoted, in the query being written.
@@ -90,6 +93,7 @@ impl TreeAction {
             TreeAction::OpenStructure => "tree.open_structure",
             TreeAction::CopyName => "tree.copy_name",
             TreeAction::TableDetails => "tree.table_details",
+            TreeAction::FindText => "tree.find_text",
             TreeAction::InsertName => "tree.insert_name",
             TreeAction::CopyCreate => "tree.copy_create",
             TreeAction::CreateDatabase => "tree.create_database",
@@ -178,6 +182,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
                 ExportDatabase,
                 Maintenance,
                 TableDetails,
+                FindText,
             ],
             // What the engine can hold: databases that can be altered are MySQL's, those that
             // can only be managed PostgreSQL's, the rest SQLite's.
@@ -304,6 +309,12 @@ impl Workspace {
                     connection, name, ..
                 },
             ) => self.open_details(connection, name, window, cx),
+            (
+                TreeAction::FindText,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.open_find_text(connection, name, window, cx),
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
                 self.open_server_info(name, window, cx)
             }
@@ -610,6 +621,50 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_facts(connection, true, window, cx)
+    }
+
+    /// A dialog that looks for text in every table of a database, and opens the one picked.
+    fn open_find_text(
+        &mut self,
+        connection: &str,
+        database: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let driver = session.driver.clone();
+        let (connection, database) = (connection.to_owned(), database.to_owned());
+        let name = database.clone();
+        let view = cx.new(|cx| FindText::new(driver, name, window, cx));
+        let subscription = cx.subscribe_in(&view, window, {
+            let (connection, database) = (connection.clone(), database.clone());
+            move |this, _, hit: &OpenHit, window, cx| {
+                window.close_dialog(cx);
+                this.open_table(
+                    connection.clone(),
+                    database.clone(),
+                    hit.table.clone().into(),
+                    window,
+                    cx,
+                );
+                let needle = hit.needle.clone();
+                this.data.update(cx, |data, cx| {
+                    data.filter
+                        .update(cx, |input, cx| input.set_value(needle, window, cx));
+                    data.apply_filter(window, cx);
+                });
+            }
+        });
+        self.subscriptions.push(subscription);
+        self.find_text = Some(view.clone());
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog
+                .title(format!("{} · {database}", tr("tree.find_text")))
+                .w(px(560.))
+                .child(view.clone())
+        });
     }
 
     /// Reads what each table of a database is, to list it in a dialog.

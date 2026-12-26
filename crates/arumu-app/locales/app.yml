@@ -354,3 +354,11 @@ settings.log_size: { en: Statements kept in the log (empty for 500), es: "Senten
 settings.log_to_file: { en: Also write the log to queries.log, es: Escribir también el registro en queries.log, ca: Escriu també el registre a queries.log, fr: Écrire aussi le journal dans queries.log }
 settings.confirm_close: { en: Ask before closing the window, es: Preguntar antes de cerrar la ventana, ca: Pregunta abans de tancar la finestra, fr: Demander avant de fermer la fenêtre }
 settings.restore_session: { en: Reconnect to the servers that were open, es: Reconectar con los servidores que estaban abiertos, ca: Reconnecta amb els servidors que eren oberts, fr: Se reconnecter aux serveurs qui étaient ouverts }
+tree.find_text: { en: Find text in the tables…, es: Buscar texto en las tablas…, ca: Cerca text a les taules…, fr: Chercher du texte dans les tables… }
+find.placeholder: { en: Text to look for, es: Texto a buscar, ca: Text a cercar, fr: Texte à chercher }
+find.search: { en: Search, es: Buscar, ca: Cerca, fr: Chercher }
+find.searching: { en: Reading, es: Leyendo, ca: Llegint, fr: Lecture de }
+find.none: { en: Not found in any table, es: No está en ninguna tabla, ca: No és a cap taula, fr: Introuvable dans les tables }
+find.columns: { en: columns hold it, es: columnas lo contienen, ca: columnes el contenen, fr: colonnes le contiennent }
+find.rows: { en: rows, es: filas, ca: files, fr: lignes }
+find.open: { en: Open, es: Abrir, ca: Obre, fr: Ouvrir }

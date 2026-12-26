@@ -202,6 +202,29 @@ async fn tables(driver: &Connection, db: &str) {
         "{pets:?}"
     );
 
+    // Text is found in the columns that hold it, whatever its case, and `%` is only a percent.
+    let found = search::find_text(driver, db, "REX", |_| {}).await.unwrap();
+    assert_eq!(
+        found,
+        [search::Hit {
+            table: "pets".into(),
+            column: "name".into(),
+            rows: 1
+        }]
+    );
+    let numbers = search::find_text(driver, db, "2", |_| {}).await.unwrap();
+    assert!(
+        numbers.iter().any(|h| h.column == "id" && h.rows == 1),
+        "{numbers:?}"
+    );
+    assert!(
+        search::find_text(driver, db, "%", |_| {})
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(search::find_text(driver, db, "", |_| {}).await.is_err());
+
     // A check is added, listed, refuses what it should, and dropped.
     assert_eq!(
         driver.supports_checks(),

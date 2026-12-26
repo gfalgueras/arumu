@@ -11,6 +11,7 @@ mod default_kind;
 mod display;
 mod export_db;
 mod filters;
+mod find_text;
 mod grid;
 mod history_panel;
 mod import_dialog;

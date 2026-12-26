@@ -1447,6 +1447,53 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
             assert!(!this.tabs[0].pinned);
         })
     });
+    // Text is looked for in every table, and the table that holds it opens with it as filter.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            let database = Node::Database {
+                connection: "local".into(),
+                name: "main".into(),
+                expanded: true,
+            };
+            this.tree_action(&database, TreeAction::FindText, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    let finder = cx.read(|cx| workspace.read(cx).find_text.clone().unwrap());
+    cx.update(|window, cx| {
+        finder.update(cx, |this, cx| {
+            this.type_text("hi", window, cx);
+            this.search(window, cx)
+        })
+    });
+    wait(cx, "the search", |cx| {
+        cx.read(|cx| finder.read(cx).hits.is_some())
+    });
+    cx.read(|cx| {
+        let (needle, hits) = finder.read(cx).hits.clone().unwrap();
+        assert_eq!(needle, "hi");
+        assert!(
+            hits.iter()
+                .any(|h| h.table == "notes" && h.column == "body" && h.rows == 1),
+            "{hits:?}"
+        );
+    });
+    cx.update(|_, cx| {
+        finder.update(cx, |_, cx| {
+            cx.emit(crate::find_text::OpenHit {
+                table: "notes".into(),
+                needle: "hi".into(),
+            })
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|cx| {
+        assert_eq!(
+            workspace.read(cx).data.read(cx).filter.read(cx).value(),
+            "hi"
+        );
+    });
+    cx.update(|window, cx| window.close_all_dialogs(cx));
     // The details of the tables open in a dialog.
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {

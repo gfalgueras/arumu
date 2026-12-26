@@ -8,6 +8,7 @@ pub mod format;
 pub mod log;
 pub mod mysql;
 pub mod postgres;
+pub mod search;
 pub mod sql;
 pub mod sqlite;
 pub mod storage;

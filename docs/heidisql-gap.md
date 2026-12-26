@@ -78,7 +78,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] E2b. Export to the clipboard or to one file per table
 - [x] E2c. Options for the dump (create database, rows per INSERT)
 - [ ] E3. Insert files into table (load files as blobs)
-- [ ] E4. Find text on the server (search all tables of a database)
+- [x] E4. Find text in all the tables of a database (database menu); a hit opens its table filtered by the text
 - [ ] E5. Bulk table editor (change engine/collation/comment of several tables)
 - [x] E6. Table maintenance for several tables at once (check, analyze, optimize, repair; database menu)
 - [ ] E7. Copy table to another database or connection
