@@ -34,7 +34,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] B4. Index method (BTREE/HASH), index column length and sort order
 - [ ] B5. Partitions (read only listing) (skip until requested: rarely used)
 - [ ] B6. Columns on SQLite that need the table rebuilt (change type, drop key)
-- [ ] B7. Create table: engine and charset choices
+- [x] B7. Engine and collation of a new table: the Options tab of its structure (no separate choice at creation)
 
 ## C. Table data (grid)
 
@@ -82,7 +82,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] E5. Edit several tables at once: engine, collation, comment (database menu; PostgreSQL only has the comment)
 - [x] E6. Table maintenance for several tables at once (check, analyze, optimize, repair; database menu)
 - [x] E7. Copy a table (structure and rows) to another database or server of the same kind (table menu)
-- [ ] E8. Compare tables (structure diff)
+- [x] E8. Compare the structure of two tables (columns, indexes, foreign keys, checks) from the table menu
 - [ ] E9. User manager (users, privileges, grants) (MySQL and PostgreSQL)
 - [x] E10. Command statistics (uptime is in Server information)
 - [x] E11. Flush privileges, tables, logs and other FLUSH commands (MySQL)

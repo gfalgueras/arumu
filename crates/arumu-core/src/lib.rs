@@ -3,6 +3,7 @@
 
 pub mod admin;
 pub mod bulk;
+pub mod compare;
 pub mod driver;
 pub mod error;
 pub mod format;

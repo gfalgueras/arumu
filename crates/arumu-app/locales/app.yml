@@ -371,3 +371,9 @@ tree.bulk_edit: { en: Edit several tables…, es: Editar varias tablas…, ca: E
 bulk.set_comment: { en: Set the comment, es: Cambiar el comentario, ca: Canvia el comentari, fr: Changer le commentaire }
 bulk.apply: { en: Apply, es: Aplicar, ca: Aplica, fr: Appliquer }
 bulk.done: { en: "Statements run:", es: "Sentencias ejecutadas:", ca: "Sentències executades:", fr: "Requêtes exécutées :" }
+tree.compare_tables: { en: Compare structure with…, es: Comparar la estructura con…, ca: Compara l'estructura amb…, fr: Comparer la structure avec… }
+compare.with: { en: Compare with, es: Comparar con, ca: Compara amb, fr: Comparer avec }
+compare.run: { en: Compare, es: Comparar, ca: Compara, fr: Comparer }
+compare.same: { en: The structure is the same, es: La estructura es la misma, ca: L'estructura és la mateixa, fr: La structure est identique }
+compare.missing: { en: (missing), es: (no existe), ca: (no existeix), fr: (absent) }
+compare.nothing: { en: "There is no other table to compare with: expand a database first", es: "No hay otra tabla con la que comparar: expande antes una base de datos", ca: "No hi ha cap altra taula amb què comparar: expandeix abans una base de dades", fr: "Aucune autre table à comparer : développez d'abord une base" }

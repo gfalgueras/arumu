@@ -2458,6 +2458,55 @@ fn views_routines_and_triggers_show_in_the_tree(cx: &mut TestAppContext) {
     assert_eq!(count_rows(cx, &driver, &format!("`{other}`.`people`")), 3);
     cx.update(|window, cx| window.close_all_dialogs(cx));
     execute(cx, &driver, vec![format!("DROP DATABASE `{other}`")]);
+    // The structure of two tables is compared.
+    execute(
+        cx,
+        &driver,
+        vec![format!(
+            "CREATE TABLE {db}.rival (id BIGINT PRIMARY KEY, extra TEXT)"
+        )],
+    );
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, _| {
+            this.sessions
+                .get_mut(&name)
+                .unwrap()
+                .tables
+                .get_mut(&db)
+                .unwrap()
+                .push(("rival".into(), 0))
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&people, TreeAction::CompareTables, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    let comparison = cx.read(|cx| workspace.read(cx).compare_tables.clone().unwrap());
+    cx.update(|window, cx| {
+        comparison.update(cx, |this, cx| {
+            this.pick("rival", window, cx);
+            this.run(window, cx)
+        })
+    });
+    wait(cx, "the comparison", |cx| {
+        cx.read(|cx| comparison.read(cx).result.is_some())
+    });
+    cx.read(|cx| {
+        let differences = comparison.read(cx).result.clone().unwrap().unwrap();
+        let names: Vec<(&str, &str)> = differences
+            .iter()
+            .map(|d| (d.kind, d.name.as_str()))
+            .collect();
+        assert!(names.contains(&("column", "id")), "{names:?}");
+        assert!(
+            names.contains(&("column", "name")) && names.contains(&("column", "extra")),
+            "{names:?}"
+        );
+    });
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+    execute(cx, &driver, vec![format!("DROP TABLE {db}.rival")]);
     app.finish();
 }
 

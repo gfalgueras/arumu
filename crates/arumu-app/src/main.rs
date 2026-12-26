@@ -5,6 +5,7 @@ mod assets;
 mod backend;
 mod bulk_edit;
 mod column_type;
+mod compare_tables;
 mod completion;
 mod connection_form;
 mod copy_table;

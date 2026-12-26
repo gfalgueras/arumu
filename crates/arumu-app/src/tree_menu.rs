@@ -12,6 +12,7 @@ use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 
 use crate::bulk_edit::BulkEdit;
+use crate::compare_tables::CompareTables;
 use crate::copy_table::{CopyTable, Destination};
 use crate::export_db::ExportDatabase;
 use crate::find_text::{FindText, OpenHit};
@@ -39,6 +40,8 @@ pub(crate) enum TreeAction {
     CopyName,
     /// Changes the engine, collation or comment of several tables.
     BulkEdit,
+    /// Shows what differs between the structure of the table and another one.
+    CompareTables,
     /// Copies the table to another database or server.
     CopyTable,
     /// Asks for text and looks for it in every table of the database.
@@ -101,6 +104,7 @@ impl TreeAction {
             TreeAction::TableDetails => "tree.table_details",
             TreeAction::FindText => "tree.find_text",
             TreeAction::CopyTable => "tree.copy_table",
+            TreeAction::CompareTables => "tree.compare_tables",
             TreeAction::BulkEdit => "tree.bulk_edit",
             TreeAction::InsertName => "tree.insert_name",
             TreeAction::CopyCreate => "tree.copy_create",
@@ -241,7 +245,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             vec![OpenData, OpenStructure],
             vec![CopyName, InsertName, CopyCreate],
             Template::ALL.into_iter().map(Generate).collect(),
-            vec![RenameTable, DuplicateTable, CopyTable],
+            vec![RenameTable, DuplicateTable, CopyTable, CompareTables],
             vec![TruncateTable, DropTable],
             vec![Refresh],
         ],
@@ -339,6 +343,15 @@ impl Workspace {
                     connection, name, ..
                 },
             ) => self.open_bulk_edit(connection, name, window, cx),
+            (
+                TreeAction::CompareTables,
+                Node::Table {
+                    connection,
+                    database,
+                    name,
+                    ..
+                },
+            ) => self.open_compare(connection, database, name, window, cx),
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
                 self.open_server_info(name, window, cx)
             }
@@ -645,6 +658,42 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_facts(connection, true, window, cx)
+    }
+
+    /// A dialog to compare a table with any other one of the databases that are open.
+    fn open_compare(
+        &mut self,
+        connection: &str,
+        database: &str,
+        table: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let mut others: Vec<(String, String)> = session
+            .tables
+            .iter()
+            .flat_map(|(db, tables)| {
+                tables
+                    .iter()
+                    .map(move |(name, _)| (db.clone(), name.to_string()))
+            })
+            .filter(|(db, name)| !(db == database && name == table))
+            .collect();
+        others.sort();
+        if others.is_empty() {
+            return notify_error(window, cx, tr("compare.nothing"));
+        }
+        let driver = session.driver.clone();
+        let title = format!("{} · {table}", tr("tree.compare_tables"));
+        let (database, table) = (database.to_owned(), table.to_owned());
+        let view = cx.new(|cx| CompareTables::new(driver, database, table, others, window, cx));
+        self.compare_tables = Some(view.clone());
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(title.clone()).w(px(640.)).child(view.clone())
+        });
     }
 
     /// A dialog to give several tables of a database the same engine, collation or comment.
