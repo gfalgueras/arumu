@@ -16,6 +16,7 @@ use crate::compare_tables::CompareTables;
 use crate::copy_table::{CopyTable, Destination};
 use crate::export_db::ExportDatabase;
 use crate::find_text::{FindText, OpenHit};
+use crate::insert_files::InsertFiles;
 use crate::maintenance::Maintenance;
 use crate::object_forms::{DatabaseForm, Run, TableName, TableNameForm};
 use crate::query_view::Target;
@@ -42,6 +43,8 @@ pub(crate) enum TreeAction {
     BulkEdit,
     /// Shows what differs between the structure of the table and another one.
     CompareTables,
+    /// Adds a row for each of several files.
+    InsertFiles,
     /// Copies the table to another database or server.
     CopyTable,
     /// Asks for text and looks for it in every table of the database.
@@ -104,6 +107,7 @@ impl TreeAction {
             TreeAction::TableDetails => "tree.table_details",
             TreeAction::FindText => "tree.find_text",
             TreeAction::CopyTable => "tree.copy_table",
+            TreeAction::InsertFiles => "tree.insert_files",
             TreeAction::CompareTables => "tree.compare_tables",
             TreeAction::BulkEdit => "tree.bulk_edit",
             TreeAction::InsertName => "tree.insert_name",
@@ -246,6 +250,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             vec![CopyName, InsertName, CopyCreate],
             Template::ALL.into_iter().map(Generate).collect(),
             vec![RenameTable, DuplicateTable, CopyTable, CompareTables],
+            vec![InsertFiles],
             vec![TruncateTable, DropTable],
             vec![Refresh],
         ],
@@ -352,6 +357,15 @@ impl Workspace {
                     ..
                 },
             ) => self.open_compare(connection, database, name, window, cx),
+            (
+                TreeAction::InsertFiles,
+                Node::Table {
+                    connection,
+                    database,
+                    name,
+                    ..
+                },
+            ) => self.choose_files(connection, database, name, window, cx),
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
                 self.open_server_info(name, window, cx)
             }
@@ -658,6 +672,71 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_facts(connection, true, window, cx)
+    }
+
+    /// Asks for files, then for the columns that take their contents and names.
+    fn choose_files(
+        &mut self,
+        connection: &str,
+        database: &str,
+        table: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: true,
+            prompt: None,
+        });
+        let (connection, database, table) =
+            (connection.to_owned(), database.to_owned(), table.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            if paths.is_empty() {
+                return;
+            }
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_insert_files(&connection, &database, &table, paths, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    pub(crate) fn open_insert_files(
+        &mut self,
+        connection: &str,
+        database: &str,
+        table: &str,
+        paths: Vec<std::path::PathBuf>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let driver = session.driver.clone();
+        let (database, table) = (database.to_owned(), table.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let (listing, db, name) = (driver.clone(), database.clone(), table.clone());
+            let columns = backend::run(async move { listing.columns(&db, &name).await }).await;
+            let _ = this.update_in(cx, |this, window, cx| match columns {
+                Ok(columns) => {
+                    let title = format!("{} · {table}", tr("tree.insert_files"));
+                    let view = cx.new(|cx| {
+                        InsertFiles::new(driver, database, table, columns, paths, window, cx)
+                    });
+                    this.insert_files = Some(view.clone());
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        dialog.title(title.clone()).w(px(480.)).child(view.clone())
+                    });
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// A dialog to compare a table with any other one of the databases that are open.

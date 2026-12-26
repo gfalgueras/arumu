@@ -18,6 +18,7 @@ mod find_text;
 mod grid;
 mod history_panel;
 mod import_dialog;
+mod insert_files;
 mod look;
 mod maintenance;
 mod object_forms;

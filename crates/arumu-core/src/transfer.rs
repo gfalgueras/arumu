@@ -222,6 +222,27 @@ async fn dump_rows<D: Driver + ?Sized>(
     }
 }
 
+/// What each file holds, with its name: bytes if `binary`, otherwise text.
+pub fn file_rows(paths: &[std::path::PathBuf], binary: bool) -> Result<Vec<(String, Value)>> {
+    paths
+        .iter()
+        .map(|path| {
+            let name = path
+                .file_name()
+                .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
+            let bytes = std::fs::read(path)?;
+            let value = if binary {
+                Value::Binary(bytes.into())
+            } else {
+                let text = String::from_utf8(bytes)
+                    .map_err(|_| Error::Invalid(format!("{name} is not text")))?;
+                Value::text(text)
+            };
+            Ok((name, value))
+        })
+        .collect()
+}
+
 /// Makes `table` of `database` again in `target_database` of `target`, which has to be the same
 /// kind of server, and copies its rows when asked. Returns the number of rows copied.
 pub async fn copy_table_to(

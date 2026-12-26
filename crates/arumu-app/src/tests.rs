@@ -1485,6 +1485,43 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
             assert!(!this.tabs[0].pinned);
         })
     });
+    // Files become rows: bytes in one column, the name in another.
+    execute(
+        cx,
+        &driver,
+        vec!["CREATE TABLE files (id INTEGER PRIMARY KEY, name TEXT, data BLOB)".into()],
+    );
+    let (one, two) = (dir.join("one.bin"), dir.join("two.bin"));
+    std::fs::write(&one, [0u8, 1, 2, 255]).unwrap();
+    std::fs::write(&two, [9u8; 3]).unwrap();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_insert_files("local", "main", "files", vec![one, two], window, cx)
+        })
+    });
+    wait(cx, "the files dialog", |cx| {
+        cx.read(|cx| workspace.read(cx).insert_files.is_some())
+    });
+    let inserting = cx.read(|cx| workspace.read(cx).insert_files.clone().unwrap());
+    cx.update(|window, cx| {
+        inserting.update(cx, |this, cx| {
+            this.pick(2, 2, window, cx);
+            this.insert(window, cx)
+        })
+    });
+    wait(cx, "the files to be added", |cx| {
+        cx.read(|cx| inserting.read(cx).outcome.is_some())
+    });
+    cx.read(|cx| assert_eq!(inserting.read(cx).outcome.clone(), Some(Ok(2))));
+    assert_eq!(
+        count_rows(
+            cx,
+            &driver,
+            "files WHERE length(data) = 4 AND name = 'one.bin'"
+        ),
+        1
+    );
+    cx.update(|window, cx| window.close_all_dialogs(cx));
     // Text is looked for in every table, and the table that holds it opens with it as filter.
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {

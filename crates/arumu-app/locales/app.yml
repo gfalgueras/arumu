@@ -381,3 +381,9 @@ cell.load_file: { en: Load from file…, es: Cargar desde un archivo…, ca: Car
 cell.save_file: { en: Save to file…, es: Guardar en un archivo…, ca: Desa en un fitxer…, fr: Enregistrer dans un fichier… }
 cell.nothing_to_save: { en: The cell has no value to save, es: La celda no tiene valor que guardar, ca: La cel·la no té cap valor per desar, fr: La cellule n'a pas de valeur à enregistrer }
 data.binary_size: { en: "Binary value, %{size} bytes", es: "Valor binario, %{size} bytes", ca: "Valor binari, %{size} bytes", fr: "Valeur binaire, %{size} octets" }
+tree.insert_files: { en: Insert files as rows…, es: Insertar archivos como filas…, ca: Insereix fitxers com a files…, fr: Insérer des fichiers comme lignes… }
+files.chosen: { en: files chosen, es: archivos elegidos, ca: fitxers triats, fr: fichiers choisis }
+files.content: { en: Column for the contents, es: Columna para el contenido, ca: Columna per al contingut, fr: Colonne pour le contenu }
+files.name: { en: Column for the file name, es: Columna para el nombre del archivo, ca: Columna per al nom del fitxer, fr: Colonne pour le nom du fichier }
+files.insert: { en: Insert, es: Insertar, ca: Insereix, fr: Insérer }
+files.done: { en: "Rows added:", es: "Filas añadidas:", ca: "Files afegides:", fr: "Lignes ajoutées :" }
