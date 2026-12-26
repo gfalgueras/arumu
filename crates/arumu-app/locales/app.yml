@@ -245,3 +245,4 @@ schema.default_none: { en: None, es: Ninguno, ca: Cap, fr: Aucune }
 schema.default_null: { en: NULL, es: NULL, ca: NULL, fr: NULL }
 schema.default_text: { en: Text, es: Texto, ca: Text, fr: Texte }
 schema.default_expression_kind: { en: Expression, es: Expresión, ca: Expressió, fr: Expression }
+query.keep_going: { en: Continue after errors, es: Seguir tras un error, ca: Continuar després d'un error, fr: Continuer après une erreur }

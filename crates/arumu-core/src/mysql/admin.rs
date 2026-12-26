@@ -442,6 +442,7 @@ impl Admin for MySqlDriver {
     }
 
     async fn cancel(&self, handle: &CancelHandle) -> Result<()> {
+        handle.mark_cancelled();
         if let Some(Cancellation::Server(id)) = handle.get() {
             let kill = format!("KILL QUERY {id}");
             self.conn(None).await?.query_drop(kill).await?;

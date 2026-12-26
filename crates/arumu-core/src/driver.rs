@@ -48,8 +48,8 @@ pub trait Driver: Admin {
     async fn table_data(&self, query: &TableQuery) -> Result<TablePage>;
     /// Runs the statements in order on one connection, so that transactions and
     /// session variables carry across them. Fails only if no connection could
-    /// be opened. Stops at the first statement that fails, so the result may be
-    /// shorter than `statements`.
+    /// be opened. Stops at the first statement that fails, unless the handle was
+    /// told to keep going, so the result may be shorter than `statements`.
     async fn execute(
         &self,
         database: Option<&str>,

@@ -271,7 +271,7 @@ impl Driver for SqliteDriver {
             interrupt.interrupt()
         }))));
         let statements = statements.to_vec();
-        let counter = cancel.counter();
+        let progress = cancel.progress();
         let runs = tokio::task::spawn_blocking(move || {
             let mut runs = Vec::new();
             for sql in &statements {
@@ -281,8 +281,8 @@ impl Driver for SqliteDriver {
                 log::record(sql, duration, outcome.as_ref().err().map(Error::to_string));
                 let failed = outcome.is_err();
                 runs.push(StatementRun { duration, outcome });
-                counter.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                if failed {
+                progress.advance();
+                if progress.stops_after(failed) {
                     break;
                 }
             }
@@ -574,6 +574,7 @@ impl Admin for SqliteDriver {
     }
 
     async fn cancel(&self, handle: &CancelHandle) -> Result<()> {
+        handle.mark_cancelled();
         if let Some(Cancellation::Interrupt(interrupt)) = handle.get() {
             interrupt();
         }

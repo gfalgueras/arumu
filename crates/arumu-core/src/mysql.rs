@@ -219,8 +219,9 @@ impl Driver for MySqlDriver {
             log::record(sql, duration, outcome.as_ref().err().map(Error::to_string));
             let failed = outcome.is_err();
             runs.push(StatementRun { duration, outcome });
-            cancel.advance();
-            if failed {
+            let progress = cancel.progress();
+            progress.advance();
+            if progress.stops_after(failed) {
                 break;
             }
         }

@@ -557,6 +557,38 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     cx.run_until_parked();
     assert_eq!(cx.read(|cx| query.read(cx).sql(cx)), "SELECT 7");
 
+    // Told to go on after errors, a script runs what follows a failure and reports each.
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.keep_going = true;
+            this.editor.update(cx, |e, cx| {
+                e.set_value(
+                    "SELECT nope1;\nSELECT 1;\nSELECT nope2;\nSELECT 2",
+                    window,
+                    cx,
+                )
+            });
+        })
+    });
+    cx.simulate_keystrokes("f9");
+    wait(cx, "the script that goes on", |cx| {
+        cx.read(|cx| !query.read(cx).running && query.read(cx).results.len() == 2)
+    });
+    cx.read(|cx| {
+        let error = query.read(cx).error.clone().unwrap();
+        assert!(
+            error.contains("nope1") && error.contains("nope2"),
+            "{error}"
+        );
+    });
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.keep_going = false;
+            this.editor
+                .update(cx, |e, cx| e.set_value("SELECT 7", window, cx));
+        })
+    });
+
     // Tabs are saved after a pause, and come back in a new window.
     cx.update(|_, cx| {
         workspace.update(cx, |this, cx| {

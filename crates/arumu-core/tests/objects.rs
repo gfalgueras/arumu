@@ -275,6 +275,19 @@ async fn tables(driver: &Connection, db: &str) {
     let runs = driver.execute(Some(db), &script, &handle).await.unwrap();
     assert_eq!((runs.len(), handle.done()), (3, 3));
     assert!(runs[2].outcome.is_err());
+    // Told to go on after errors, it runs them all and says which failed.
+    let handle = CancelHandle::default();
+    handle.keep_going(true);
+    let runs = driver.execute(Some(db), &script, &handle).await.unwrap();
+    assert_eq!((runs.len(), handle.done()), (4, 4));
+    let failed: Vec<bool> = runs.iter().map(|r| r.outcome.is_err()).collect();
+    assert_eq!(failed, [false, false, true, false]);
+    // A script that was cancelled does not go on, whatever it was told.
+    let handle = CancelHandle::default();
+    handle.keep_going(true);
+    driver.cancel(&handle).await.unwrap();
+    let runs = driver.execute(Some(db), &script, &handle).await.unwrap();
+    assert_eq!(runs.len(), 1);
 
     // A new table starts with a key that counts up by itself.
     go(vec![driver.create_table_sql(db, "fresh").unwrap()])

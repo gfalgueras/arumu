@@ -59,7 +59,7 @@ The tests have also passed against MySQL 8.4 (`caching_sha2_password`, no TLS); 
 
 ## Differences from the Electron app
 
-- A script stops at the first failing statement; the Electron app runs the rest.
+- A script stops at the first failing statement unless the "Continue after errors" box of the tab is ticked (the Electron app always runs the rest).
 - Pending structure changes run in the order they were made, each as its own statement, and can be undone one by one. PostgreSQL and SQLite apply all or none; MySQL keeps those that ran.
 - In the new-row form an empty field takes the column's default; type `''` for an empty string.
 - SQLite can add, rename and drop columns and manage indexes. Changes that need the table rebuilt, including foreign keys, are refused.

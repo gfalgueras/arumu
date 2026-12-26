@@ -504,8 +504,9 @@ impl Driver for PostgresDriver {
             log::record(sql, duration, outcome.as_ref().err().map(Error::to_string));
             let failed = outcome.is_err();
             runs.push(StatementRun { duration, outcome });
-            cancel.advance();
-            if failed {
+            let progress = cancel.progress();
+            progress.advance();
+            if progress.stops_after(failed) {
                 break;
             }
         }
@@ -905,6 +906,7 @@ impl Admin for PostgresDriver {
     }
 
     async fn cancel(&self, handle: &CancelHandle) -> Result<()> {
+        handle.mark_cancelled();
         if let Some(Cancellation::Server(pid)) = handle.get() {
             let sql = format!("SELECT pg_cancel_backend({pid})");
             query(&*self.client(None).await?, &sql).await?;

@@ -61,11 +61,11 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] D3. Comment and uncomment lines (Ctrl+/)
 - [x] D4. Open and save .sql files (drag and drop and recent files left out)
 - [x] D5. Find and replace in the editor (built into the editor component)
-- [ ] D6. Several result sets of a script, one tab each
+- [x] D6. Several result sets of a script, one tab each (already there)
 - [ ] D7. Bind parameters (`:name`) asked in a dialog
 - [ ] D8. Insert SQL functions and keywords from a menu
 - [x] D9. Query helpers: generate SELECT, INSERT, UPDATE, DELETE for the table in the tree (CREATE is "Copy CREATE")
-- [ ] D10. Set stop-on-error; run with "continue after error" (Electron parity)
+- [x] D10. Run with "continue after errors" (Electron parity), per tab
 - [ ] D11. Word wrap, zoom, show whitespace
 - [ ] D12. Duplicate line, move line, select word occurrences
 - [ ] D13. Pin a tab; reopen a closed tab

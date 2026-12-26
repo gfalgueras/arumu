@@ -1,6 +1,6 @@
 //! Table structure, bulk loading and server administration.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -198,25 +198,52 @@ pub(crate) enum Cancellation {
     Interrupt(Arc<dyn Fn() + Send + Sync>),
 }
 
-/// Identifies a running script, so that it can be cancelled, and counts the statements it has
-/// finished, so that progress can be shown.
+/// What a script running and the one that watches it tell each other.
 #[derive(Default)]
-pub struct CancelHandle(Mutex<Option<Cancellation>>, Arc<AtomicUsize>);
+pub(crate) struct Progress {
+    done: AtomicUsize,
+    keep_going: AtomicBool,
+    cancelled: AtomicBool,
+}
 
-impl CancelHandle {
+impl Progress {
     /// Called by an engine after each statement, whether it worked or not.
     pub(crate) fn advance(&self) {
-        self.1.fetch_add(1, Ordering::Relaxed);
+        self.done.fetch_add(1, Ordering::Relaxed);
     }
 
-    /// The counter, for a thread that cannot borrow the handle.
-    pub(crate) fn counter(&self) -> Arc<AtomicUsize> {
+    /// Whether the script ends after a statement: when it was cancelled, or when it failed and
+    /// the script is not to go on after errors.
+    pub(crate) fn stops_after(&self, failed: bool) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+            || (failed && !self.keep_going.load(Ordering::Relaxed))
+    }
+}
+
+/// Identifies a running script, so that it can be cancelled; counts the statements it has
+/// finished, so that progress can be shown; and says whether it goes on after a statement fails.
+#[derive(Default)]
+pub struct CancelHandle(Mutex<Option<Cancellation>>, Arc<Progress>);
+
+impl CancelHandle {
+    /// For a thread that cannot borrow the handle.
+    pub(crate) fn progress(&self) -> Arc<Progress> {
         self.1.clone()
+    }
+
+    /// Makes the script run the statements after one that fails, instead of stopping there.
+    pub fn keep_going(&self, on: bool) {
+        self.1.keep_going.store(on, Ordering::Relaxed);
+    }
+
+    /// Ends the script after the statement it is on. Called by a driver's `cancel`.
+    pub(crate) fn mark_cancelled(&self) {
+        self.1.cancelled.store(true, Ordering::Relaxed);
     }
 
     /// How many statements have finished.
     pub fn done(&self) -> usize {
-        self.1.load(Ordering::Relaxed)
+        self.1.done.load(Ordering::Relaxed)
     }
 
     pub(crate) fn set(&self, cancellation: Option<Cancellation>) {

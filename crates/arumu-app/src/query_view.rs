@@ -14,6 +14,7 @@ use gpui::{
 };
 use gpui_component::WindowExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Editor, EditorState, InputEvent};
 use gpui_component::notification::Notification;
 use gpui_component::resizable::{ResizableState, resizable_panel, v_resizable};
@@ -58,6 +59,8 @@ pub struct QueryView {
     editor_height: f32,
     /// The file the script was opened from or saved to.
     pub(crate) file: Option<PathBuf>,
+    /// Whether a script goes on with the statements after one that fails.
+    pub(crate) keep_going: bool,
     _subscription: Subscription,
 }
 
@@ -101,6 +104,7 @@ impl QueryView {
             split: shared.split,
             editor_height: shared.editor_height,
             file: None,
+            keep_going: false,
             _subscription: subscription,
         }
     }
@@ -314,6 +318,7 @@ impl QueryView {
         }
         let storage = self.storage.clone();
         let handle = Arc::new(CancelHandle::default());
+        handle.keep_going(self.keep_going);
         self.cancel = Some((target.driver.clone(), handle.clone()));
         self.running = true;
         self.error = None;
@@ -359,13 +364,14 @@ impl QueryView {
         self.results.clear();
         self.messages.clear();
         self.active = 0;
+        let mut failures: Vec<String> = Vec::new();
         for (index, run) in runs.into_iter().enumerate() {
             let outputs = match run.outcome {
                 Ok(outputs) => outputs,
                 Err(error) => {
                     let (number, error) = (index + 1, error.to_string());
                     let message = rust_i18n::t!("query.failed", number = number, error = error);
-                    self.error = Some(message.to_string().into());
+                    failures.push(message.to_string());
                     continue;
                 }
             };
@@ -389,6 +395,10 @@ impl QueryView {
                 };
                 self.messages.push(message.to_string().into());
             }
+        }
+        // Each one that failed, when the script went on after them.
+        if !failures.is_empty() {
+            self.error = Some(failures.join("\n").into());
         }
     }
 }
@@ -529,6 +539,15 @@ impl Render for QueryView {
                             .label(tr("query.cancel"))
                             .on_click(cx.listener(|this, _, window, cx| this.cancel(window, cx)))
                     }))
+                    .child(
+                        Checkbox::new("keep-going")
+                            .label(tr("query.keep_going"))
+                            .checked(self.keep_going)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.keep_going = *checked;
+                                cx.notify();
+                            })),
+                    )
                     .child(div().flex_1())
                     .children(label.map(|l| div().text_sm().child(l))),
             )
