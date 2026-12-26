@@ -205,3 +205,4 @@ quick.contains: { en: Contains it, es: Lo contiene, ca: El conté, fr: Le contie
 quick.starts_with: { en: Starts with it, es: Empieza por él, ca: Comença per ell, fr: Commence par lui }
 quick.is_null: { en: Is NULL, es: Es NULL, ca: És NULL, fr: Est NULL }
 quick.is_not_null: { en: Is not NULL, es: No es NULL, ca: No és NULL, fr: N'est pas NULL }
+query.comment: { en: Comment or uncomment lines (Ctrl+/), es: Comentar o descomentar líneas (Ctrl+/), ca: Comentar o descomentar línies (Ctrl+/), fr: Commenter ou décommenter les lignes (Ctrl+/) }

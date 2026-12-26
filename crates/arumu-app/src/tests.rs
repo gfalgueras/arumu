@@ -389,6 +389,21 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         assert_eq!(query.messages.len(), 2);
         assert!(query.error.as_ref().is_some_and(|e| e.contains("nope")));
     });
+    // Ctrl+/ comments the line of the cursor, and again takes the comment off.
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.editor.update(cx, |e, cx| {
+                e.set_value("SELECT 1;\nSELECT 2;", window, cx);
+                e.set_selected_range(3..3, cx);
+            });
+        })
+    });
+    let text = |cx: &mut VisualTestContext| cx.read(|cx| query.read(cx).sql(cx));
+    cx.simulate_keystrokes("ctrl-/");
+    assert_eq!(text(cx), "-- SELECT 1;\nSELECT 2;");
+    cx.simulate_keystrokes("ctrl-/");
+    assert_eq!(text(cx), "SELECT 1;\nSELECT 2;");
+
     // One history entry per statement, newest first.
     let history = Storage::new(&dir).history().unwrap();
     assert_eq!(history.len(), 3);

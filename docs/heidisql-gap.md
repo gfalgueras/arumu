@@ -56,11 +56,11 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 
 ## D. SQL editor
 
-- [ ] D1. Run the selection, and run the current statement
+- [x] D1. Run the selection, and run the current statement (already there: F9 runs the selection if there is one, Ctrl+F9 the statement at the cursor)
 - [ ] D2. Format (beautify) SQL
-- [ ] D3. Comment and uncomment lines (Ctrl+/)
+- [x] D3. Comment and uncomment lines (Ctrl+/)
 - [ ] D4. Open and save .sql files; drag and drop; recent files
-- [ ] D5. Find and replace in the editor
+- [x] D5. Find and replace in the editor (built into the editor component)
 - [ ] D6. Several result sets of a script, one tab each
 - [ ] D7. Bind parameters (`:name`) asked in a dialog
 - [ ] D8. Insert SQL functions and keywords from a menu

@@ -39,6 +39,7 @@ actions!(
     [
         RunAll,
         RunStatement,
+        ToggleComment,
         NewTab,
         CloseTab,
         Reload,

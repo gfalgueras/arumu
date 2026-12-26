@@ -22,7 +22,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::completion::{Schema, SqlCompletions};
 use crate::grid::Grid;
 use crate::ui::{notify_error, striped_table};
-use crate::{RunAll, RunStatement, backend, tr};
+use crate::{RunAll, RunStatement, ToggleComment, backend, tr};
 
 /// Where queries run; follows the sidebar selection and is shared by all tabs.
 #[derive(Clone)]
@@ -152,6 +152,22 @@ impl QueryView {
         };
         let statements = statement.map(|s| format!("{explain} {s}"));
         self.run(statements.into_iter().collect(), false, window, cx);
+    }
+
+    /// Comments out the lines of the selection or the cursor, or takes the comment off.
+    pub(crate) fn toggle_comment(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, selection) = {
+            let editor = self.editor.read(cx);
+            (editor.value().to_string(), editor.selected_range())
+        };
+        let Some(edit) = arumu_core::sql::edit::toggle_comment(&text, selection) else {
+            return;
+        };
+        self.editor.update(cx, |editor, cx| {
+            editor.set_selected_range(edit.range.clone(), cx);
+            editor.replace(edit.replacement.clone(), window, cx);
+            editor.set_selected_range(edit.selection.clone(), cx);
+        });
     }
 
     pub(crate) fn cancel(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -328,6 +344,9 @@ impl Render for QueryView {
         v_flex()
             .size_full()
             .key_context("QueryView")
+            .on_action(
+                cx.listener(|this, _: &ToggleComment, window, cx| this.toggle_comment(window, cx)),
+            )
             .on_action(cx.listener(|this, _: &RunAll, window, cx| this.run_all(window, cx)))
             .on_action(
                 cx.listener(|this, _: &RunStatement, window, cx| this.run_statement(window, cx)),
@@ -364,6 +383,14 @@ impl Render for QueryView {
                             .label(tr("query.explain"))
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),
+                    )
+                    .child(
+                        Button::new("comment")
+                            .icon(KitIcon::Slash)
+                            .tooltip(tr("query.comment"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_comment(window, cx)),
+                            ),
                     )
                     .children(self.running.then(|| {
                         Button::new("cancel-query")

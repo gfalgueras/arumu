@@ -1,4 +1,5 @@
 mod dml;
+pub mod edit;
 mod filter;
 pub mod objects;
 mod statements;
