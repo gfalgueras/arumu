@@ -1,0 +1,112 @@
+# HeidiSQL features the Rust app does not have yet
+
+Inventory made against HeidiSQL 12 (menus, context menus, tabs and dialogs), checked against what `crates/` implements. `[x]` is done in this list's work, `[ ]` is pending, `(skip)` is left out on purpose and says why. Each item is one commit once implemented and tested.
+
+Already in the Rust app and therefore not listed: saved connections (MySQL/MariaDB, PostgreSQL, SQLite), tree of databases and tables with sizes and filters, table data with sort/filter/pages, row insert/edit/delete, CSV import, CSV and SQL export of a table, structure editing (columns, indexes, foreign keys, CREATE/ALTER, maintenance), SQL editor with tabs, history, snippets, completion and explain, process list, server variables and status, settings, session restore.
+
+## A. Database tree
+
+- [ ] A1. Right-click menu on the tree (connection, database, table), the base for the rest
+- [ ] A2. Copy name and Copy CREATE statement of a table
+- [ ] A3. Create database (name, character set, collation)
+- [ ] A4. Drop database
+- [ ] A5. Alter database (character set, collation)
+- [ ] A6. Drop table(s), with confirmation
+- [ ] A7. Truncate table (HeidiSQL: "Empty table")
+- [ ] A8. Rename table
+- [ ] A9. Duplicate table (structure only, or with data)
+- [ ] A10. Create new table
+- [ ] A11. Views in the tree: list, open data, show CREATE, drop
+- [ ] A12. Stored procedures and functions in the tree: list, show CREATE, drop
+- [ ] A13. Triggers in the tree: list, show CREATE, drop
+- [ ] A14. Events in the tree (MySQL): list, show CREATE, drop
+- [ ] A15. Create and edit views, routines, triggers and events from SQL text
+- [ ] A16. Table kind icons and details (rows, engine, created, updated, comment) in a database tab
+- [ ] A17. Sort tree by name or size; collapse all
+- [ ] A18. Disconnect from the connection menu; "Disconnect all"
+- [ ] A19. Drag a table name into the editor
+
+## B. Table structure
+
+- [ ] B1. Table options: engine, row format, collation, comment, auto-increment (MySQL)
+- [ ] B2. Column default kinds: none, NULL, text, expression, and ON UPDATE CURRENT_TIMESTAMP
+- [ ] B3. Check constraints (list, add, drop) on MySQL 8 and PostgreSQL
+- [ ] B4. Index method (BTREE/HASH), index column length and sort order
+- [ ] B5. Partitions (read only listing) (skip until requested: rarely used)
+- [ ] B6. Columns on SQLite that need the table rebuilt (change type, drop key)
+- [ ] B7. Create table: engine and charset choices
+
+## C. Table data (grid)
+
+- [ ] C1. Select several rows (shift/ctrl click) and delete them together
+- [ ] C2. Copy selected rows as CSV, JSON, HTML, Markdown, SQL INSERT, LaTeX, Wiki
+- [ ] C3. Duplicate row
+- [ ] C4. Quick filter from a cell (equal, not equal, like, greater, less, is null)
+- [ ] C5. Choose which columns to show
+- [ ] C6. Find text in the loaded rows (Ctrl+F)
+- [ ] C7. Foreign key lookup: dropdown of the referenced rows when editing a key column
+- [ ] C8. Date and time picker for date columns
+- [ ] C9. Memo editor for long text and a hex/image viewer for binary cells; load file into a cell, save cell to a file
+- [ ] C10. Export grid rows (selected or all) to more formats: Excel (xlsx), HTML, XML, JSON, Markdown, LaTeX, PHP array, Wiki
+- [ ] C11. Export the result of a query tab (same formats)
+- [ ] C12. Post or cancel edits in a batch
+- [ ] C13. Row count of the whole table (exact), refresh interval
+- [ ] C14. Reset sorting; sort by several columns
+- [ ] C15. Show the SQL that loaded the data
+
+## D. SQL editor
+
+- [ ] D1. Run the selection, and run the current statement
+- [ ] D2. Format (beautify) SQL
+- [ ] D3. Comment and uncomment lines (Ctrl+/)
+- [ ] D4. Open and save .sql files; drag and drop; recent files
+- [ ] D5. Find and replace in the editor
+- [ ] D6. Several result sets of a script, one tab each
+- [ ] D7. Bind parameters (`:name`) asked in a dialog
+- [ ] D8. Insert SQL functions and keywords from a menu
+- [ ] D9. Query helpers: generate SELECT, INSERT, UPDATE, DELETE, CREATE for the table in the tree
+- [ ] D10. Set stop-on-error; run with "continue after error" (Electron parity)
+- [ ] D11. Word wrap, zoom, show whitespace
+- [ ] D12. Duplicate line, move line, select word occurrences
+- [ ] D13. Pin a tab; reopen a closed tab
+
+## E. Tools
+
+- [ ] E1. Run SQL file (without opening it in the editor), with progress
+- [ ] E2. Export database as SQL (several tables, structure/data/drop/create options, to file, clipboard or one file per table)
+- [ ] E3. Insert files into table (load files as blobs)
+- [ ] E4. Find text on the server (search all tables of a database)
+- [ ] E5. Bulk table editor (change engine/collation/comment of several tables)
+- [ ] E6. Table maintenance for several tables at once (check, analyze, optimize, repair)
+- [ ] E7. Copy table to another database or connection
+- [ ] E8. Compare tables (structure diff)
+- [ ] E9. User manager (users, privileges, grants) (MySQL and PostgreSQL)
+- [ ] E10. Command statistics and server uptime
+- [ ] E11. Flush privileges, tables, logs and other FLUSH commands (MySQL)
+- [ ] E12. Export and import the saved connections
+
+## F. Connection
+
+- [ ] F1. SSL/TLS options (MySQL, PostgreSQL)
+- [ ] F2. SSH tunnel
+- [ ] F3. Unix socket (MySQL) and named pipe
+- [ ] F4. Connection timeout, query timeout and keep-alive ping
+- [ ] F5. Compression and extra connection options (MySQL)
+- [ ] F6. Startup script run after connecting
+- [ ] F7. Per-connection colour and comment; "Connect on startup"
+- [ ] F8. Auto reconnect on a lost connection
+- [ ] F9. Prompt for the password at connect time
+- [ ] F10. Server version and details shown for the connection
+
+## G. Preferences
+
+- [ ] G1. Data formats: NULL colour, number and date format
+- [ ] G2. Fonts of the editor and the grid, and their sizes
+- [ ] G3. Grid options: row numbers, zebra rows, bold primary-key columns
+- [ ] G4. Editor options: tab width, auto indent, highlight line
+- [ ] G5. Query log size and rotation to a file
+- [ ] G6. Confirm-on-close and "restore session" options
+
+## Order
+
+A1, A2, A3, A4, A6, A7, A8, A9, A10, A5, A11, A12, A13, A14, C1, C2, C3, C4, D1, D3, D2, D4, D9, E1, E2, C5, C6, B1, B2, then the rest as the code allows. The first ones come first because they are the base of the following ones (the tree menu) or the most used.
