@@ -28,6 +28,67 @@ const OPERATORS: [&str; 10] = [
     "IS NOT NULL",
 ];
 
+/// A condition made from a cell: what the menu offers when a value is right-clicked.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum QuickFilter {
+    Equals,
+    NotEquals,
+    Greater,
+    Less,
+    Contains,
+    StartsWith,
+    IsNull,
+    IsNotNull,
+}
+
+impl QuickFilter {
+    pub const ALL: [QuickFilter; 8] = [
+        QuickFilter::Equals,
+        QuickFilter::NotEquals,
+        QuickFilter::Greater,
+        QuickFilter::Less,
+        QuickFilter::Contains,
+        QuickFilter::StartsWith,
+        QuickFilter::IsNull,
+        QuickFilter::IsNotNull,
+    ];
+
+    pub fn label(self) -> SharedString {
+        tr(match self {
+            QuickFilter::Equals => "quick.equals",
+            QuickFilter::NotEquals => "quick.not_equals",
+            QuickFilter::Greater => "quick.greater",
+            QuickFilter::Less => "quick.less",
+            QuickFilter::Contains => "quick.contains",
+            QuickFilter::StartsWith => "quick.starts_with",
+            QuickFilter::IsNull => "quick.is_null",
+            QuickFilter::IsNotNull => "quick.is_not_null",
+        })
+    }
+
+    /// The operator and value to filter by, for a cell holding `text` (`None` for NULL). Nothing
+    /// is equal to or greater than NULL, so those become a test for NULL.
+    pub fn condition(self, text: Option<&str>) -> (&'static str, String) {
+        match (self, text) {
+            (QuickFilter::IsNull, _)
+            | (QuickFilter::Equals, None)
+            | (QuickFilter::Greater, None)
+            | (QuickFilter::Less, None)
+            | (QuickFilter::Contains, None)
+            | (QuickFilter::StartsWith, None) => ("IS NULL", String::new()),
+            (QuickFilter::IsNotNull, _) | (QuickFilter::NotEquals, None) => {
+                ("IS NOT NULL", String::new())
+            }
+            (QuickFilter::Equals, Some(t)) => ("=", t.to_owned()),
+            (QuickFilter::NotEquals, Some(t)) => ("!=", t.to_owned()),
+            (QuickFilter::Greater, Some(t)) => (">", t.to_owned()),
+            (QuickFilter::Less, Some(t)) => ("<", t.to_owned()),
+            (QuickFilter::Contains, Some(t)) => ("LIKE", format!("%{t}%")),
+            (QuickFilter::StartsWith, Some(t)) => ("LIKE", format!("{t}%")),
+        }
+    }
+}
+
 type Operator = Entity<SelectState<SearchableVec<SharedString>>>;
 
 struct Condition {
@@ -123,6 +184,30 @@ impl FilterBar {
         cx.notify();
     }
 
+    /// Adds the condition a cell menu asked for and applies it.
+    pub(crate) fn add_quick(
+        &mut self,
+        column: String,
+        quick: QuickFilter,
+        text: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (operator, value) = quick.condition(text);
+        self.add(column, window, cx);
+        let Some(condition) = self.conditions.last() else {
+            return;
+        };
+        let at = OPERATORS.iter().position(|o| *o == operator).unwrap_or(0);
+        condition.operator.update(cx, |select, cx| {
+            select.set_selected_index(Some(IndexPath::new(at)), window, cx)
+        });
+        condition
+            .value
+            .update(cx, |input, cx| input.set_value(value, window, cx));
+        cx.emit(Changed);
+    }
+
     #[cfg(test)]
     pub(crate) fn type_into(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         let value = self.conditions.last().expect("a condition").value.clone();
@@ -197,5 +282,51 @@ impl Render for FilterBar {
                 )
         });
         h_flex().gap_3().flex_wrap().child(add).children(conditions)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::QuickFilter;
+
+    #[test]
+    fn builds_a_condition_from_a_cell() {
+        let make = |q: QuickFilter, t: Option<&str>| {
+            let (operator, value) = q.condition(t);
+            (operator, value)
+        };
+        assert_eq!(make(QuickFilter::Equals, Some("bo")), ("=", "bo".into()));
+        assert_eq!(
+            make(QuickFilter::NotEquals, Some("bo")),
+            ("!=", "bo".into())
+        );
+        assert_eq!(make(QuickFilter::Greater, Some("5")), (">", "5".into()));
+        assert_eq!(make(QuickFilter::Less, Some("5")), ("<", "5".into()));
+        assert_eq!(
+            make(QuickFilter::Contains, Some("o")),
+            ("LIKE", "%o%".into())
+        );
+        assert_eq!(
+            make(QuickFilter::StartsWith, Some("b")),
+            ("LIKE", "b%".into())
+        );
+        assert_eq!(
+            make(QuickFilter::IsNull, Some("x")),
+            ("IS NULL", String::new())
+        );
+        assert_eq!(
+            make(QuickFilter::IsNotNull, None),
+            ("IS NOT NULL", String::new())
+        );
+        // Nothing equals NULL, so the test is for NULL itself.
+        assert_eq!(make(QuickFilter::Equals, None), ("IS NULL", String::new()));
+        assert_eq!(
+            make(QuickFilter::NotEquals, None),
+            ("IS NOT NULL", String::new())
+        );
+        assert_eq!(
+            make(QuickFilter::Contains, None),
+            ("IS NULL", String::new())
+        );
     }
 }

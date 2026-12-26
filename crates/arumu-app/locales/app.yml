@@ -196,3 +196,12 @@ cell.copy_rows_n: { en: "Copy %{count} rows as", es: "Copiar %{count} filas como
 data.rows_copied: { en: "%{count} rows copied", es: "%{count} filas copiadas", ca: "%{count} files copiades", fr: "%{count} lignes copiées" }
 edit.duplicate_row: { en: Duplicate row, es: Duplicar fila, ca: Duplicar la fila, fr: Dupliquer la ligne }
 data.duplicate_row: { en: Duplicate row, es: Duplicar fila, ca: Duplicar la fila, fr: Dupliquer la ligne }
+cell.filter: { en: Filter by this value, es: Filtrar por este valor, ca: Filtrar per aquest valor, fr: Filtrer par cette valeur }
+quick.equals: { en: Equal to it, es: Igual a él, ca: Igual a ell, fr: Égal à lui }
+quick.not_equals: { en: Different from it, es: Distinto de él, ca: Diferent d'ell, fr: Différent de lui }
+quick.greater: { en: Greater than it, es: Mayor que él, ca: Més gran que ell, fr: Plus grand que lui }
+quick.less: { en: Less than it, es: Menor que él, ca: Més petit que ell, fr: Plus petit que lui }
+quick.contains: { en: Contains it, es: Lo contiene, ca: El conté, fr: Le contient }
+quick.starts_with: { en: Starts with it, es: Empieza por él, ca: Comença per ell, fr: Commence par lui }
+quick.is_null: { en: Is NULL, es: Es NULL, ca: És NULL, fr: Est NULL }
+quick.is_not_null: { en: Is not NULL, es: No es NULL, ca: No és NULL, fr: N'est pas NULL }

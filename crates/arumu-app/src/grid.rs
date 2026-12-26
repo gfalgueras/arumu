@@ -4,6 +4,8 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use arumu_core::format::RowFormat;
+
+use crate::filters::QuickFilter;
 use arumu_core::{CellValue, Rows, Sort, SortDirection, Value};
 use gpui::prelude::FluentBuilder as _;
 use gpui::{
@@ -32,6 +34,8 @@ pub enum CellAction {
     Set(CellValue),
     /// Opens the form to add a row that starts as a copy of this one.
     DuplicateRow,
+    /// Filters the table by the value of this cell.
+    Filter(QuickFilter),
     DeleteRow,
     /// Copies the rows the action is for, written in a format.
     CopyRows(RowFormat),
@@ -228,6 +232,21 @@ fn cell_menu(
     } else {
         tr("cell.copy_row")
     };
+    let filter_on_action = on_action.clone();
+    let menu = menu.submenu(tr("cell.filter"), window, cx, move |mut sub, _, _| {
+        for quick in QuickFilter::ALL {
+            let on_action = filter_on_action.clone();
+            sub = sub.item(
+                PopupMenuItem::new(quick.label()).on_click(move |_, window, cx| {
+                    let on_action = on_action.clone();
+                    window.defer(cx, move |window, cx| {
+                        on_action(CellAction::Filter(quick), row, column, window, cx)
+                    });
+                }),
+            );
+        }
+        sub
+    });
     let menu = menu.submenu(copy_label, window, cx, move |mut sub, _, _| {
         for format in RowFormat::ALL {
             let on_action = copy_on_action.clone();

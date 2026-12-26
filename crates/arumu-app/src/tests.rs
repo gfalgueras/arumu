@@ -1181,6 +1181,46 @@ fn delete_the_rows_marked_with_the_keyboard_and_a_click(cx: &mut TestAppContext)
 }
 
 #[gpui::test]
+fn filter_by_the_value_of_a_cell(cx: &mut TestAppContext) {
+    let Some(app) = start(cx, "arumu_ui_quick") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let (name, db) = (app.name.clone(), app.db.clone());
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.toggle_database(name.clone(), db.clone(), window, cx);
+            this.open_table(name.clone(), db.clone(), "people".into(), window, cx);
+        })
+    });
+    let data = cx.read(|cx| workspace.read(cx).data.clone());
+    let rows = |cx: &mut VisualTestContext, count: usize| {
+        cx.read(|cx| {
+            let data = data.read(cx);
+            !data.loading && data.grid.read(cx).delegate().data.rows.len() == count
+        })
+    };
+    wait(cx, "the rows", |cx| rows(cx, 3));
+
+    // The value of the cell becomes a condition, written in the box too.
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.act(
+                crate::grid::CellAction::Filter(crate::filters::QuickFilter::Equals),
+                1,
+                1,
+                window,
+                cx,
+            )
+        })
+    });
+    wait(cx, "the filtered rows", |cx| rows(cx, 1));
+    let written = cx.read(|cx| data.read(cx).filter.read(cx).value().to_string());
+    assert_eq!(written, "WHERE `name` = 'bo'");
+    app.finish();
+}
+
+#[gpui::test]
 fn views_routines_and_triggers_show_in_the_tree(cx: &mut TestAppContext) {
     let Some(app) = start(cx, "arumu_ui_objects") else {
         return;

@@ -527,6 +527,22 @@ impl DataView {
                     _ => window.push_notification(Notification::warning(tr("data.no_key")), cx),
                 }
             }
+            CellAction::Filter(quick) => {
+                let delegate = self.grid.read(cx).delegate();
+                let name = delegate.data.columns.get(column).cloned();
+                let value = delegate.data.rows.get(row).and_then(|r| r.get(column));
+                // A binary value is no use in a condition.
+                let text = match value {
+                    Some(Value::Text(text)) => Some(text.to_string()),
+                    Some(Value::Binary(_)) => return,
+                    _ => None,
+                };
+                if let Some(name) = name {
+                    self.filters.update(cx, |filters, cx| {
+                        filters.add_quick(name, quick, text.as_deref(), window, cx)
+                    });
+                }
+            }
             CellAction::DuplicateRow => {
                 self.duplicate_row(row, window, cx);
             }

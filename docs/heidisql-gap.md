@@ -41,7 +41,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] C1. Select several rows (shift/ctrl click) and delete them together
 - [x] C2. Copy selected rows as CSV, JSON, HTML, Markdown, SQL INSERT, LaTeX, Wiki
 - [x] C3. Duplicate row
-- [ ] C4. Quick filter from a cell (equal, not equal, like, greater, less, is null)
+- [x] C4. Quick filter from a cell (equal, not equal, like, greater, less, is null)
 - [ ] C5. Choose which columns to show
 - [ ] C6. Find text in the loaded rows (Ctrl+F)
 - [ ] C7. Foreign key lookup: dropdown of the referenced rows when editing a key column
