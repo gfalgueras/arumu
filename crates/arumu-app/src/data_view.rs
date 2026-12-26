@@ -13,8 +13,8 @@ use arumu_core::transfer::{self, ExportFormat};
 use arumu_core::{CellValue, ColumnInfo, Connection, RowEdit, Sort, TableQuery, Value};
 use gpui::{
     AppContext as _, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
-    IntoElement, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString, Styled as _,
-    Subscription, WeakEntity, Window, div, px,
+    IntoElement, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -80,6 +80,7 @@ struct Remembered {
     sort: Option<Sort>,
     filter: String,
     widths: Option<(Vec<String>, Vec<Pixels>)>,
+    hidden: std::collections::BTreeSet<String>,
 }
 
 impl Source {
@@ -182,11 +183,14 @@ impl DataView {
                 window,
                 |this, _, event: &TableEvent, window, cx| match event {
                     TableEvent::DoubleClickedCell(row, column) => {
-                        this.edit_in_place(*row, *column, None, window, cx);
+                        let column = this.grid.read(cx).delegate().data_column(*column);
+                        if let Some(column) = column {
+                            this.edit_in_place(*row, column, None, window, cx);
+                        }
                     }
                     TableEvent::ColumnWidthsChanged(widths) => this.grid.update(cx, |grid, _| {
                         let delegate = grid.delegate_mut();
-                        let names = delegate.data.columns.clone();
+                        let names = delegate.shown_names();
                         if names.len() == widths.len() {
                             delegate.widths = Some((names, widths.clone()));
                         }
@@ -237,8 +241,8 @@ impl DataView {
         self.source = Some(source);
         let known = self.memory.iter().position(|(k, _)| *k == key);
         let state = known.map(|i| self.memory.remove(i).1);
-        let (page, sort, filter, widths) = match state {
-            Some(s) => (s.page, s.sort, s.filter, s.widths),
+        let (page, sort, filter, widths, hidden) = match state {
+            Some(s) => (s.page, s.sort, s.filter, s.widths, s.hidden),
             None => Default::default(),
         };
         self.page = page;
@@ -246,8 +250,10 @@ impl DataView {
         self.applied_filter = filter.clone();
         self.filter
             .update(cx, |f, cx| f.set_value(filter, window, cx));
-        self.grid
-            .update(cx, |grid, _| grid.delegate_mut().widths = widths);
+        self.grid.update(cx, |grid, _| {
+            grid.delegate_mut().widths = widths;
+            grid.delegate_mut().hidden = hidden;
+        });
         self.filters.update(cx, |f, cx| f.clear(cx));
         self.built_filter.clear();
         self.clear(cx);
@@ -263,6 +269,7 @@ impl DataView {
             sort: self.sort.clone(),
             filter: self.applied_filter.clone(),
             widths: self.grid.read(cx).delegate().widths.clone(),
+            hidden: self.grid.read(cx).delegate().hidden.clone(),
         };
         self.memory.retain(|(k, _)| *k != key);
         self.memory.push((key, state));
@@ -314,8 +321,10 @@ impl DataView {
     fn edit_selected(&mut self, _: &EditSelected, window: &mut Window, cx: &mut Context<Self>) {
         // The key also reaches here from a cell's input and from its menu.
         let focused = self.grid.focus_handle(cx).is_focused(window);
-        match self.grid.read(cx).selected_cell() {
-            Some((row, column)) if focused => {
+        let selected = self.grid.read(cx).selected_cell();
+        let column = selected.and_then(|(_, c)| self.grid.read(cx).delegate().data_column(c));
+        match (selected, column) {
+            (Some((row, _)), Some(column)) if focused => {
                 self.edit_in_place(row, column, None, window, cx);
             }
             _ => cx.propagate(),
@@ -387,16 +396,17 @@ impl DataView {
                         }
                         this.grid.update(cx, |grid, cx| {
                             // The same place stays selected, to go on from there.
-                            let selected = grid.selected_cell();
+                            let selected = grid
+                                .selected_cell()
+                                .and_then(|(r, c)| Some((r, grid.delegate().data_column(c)?)));
                             grid.delegate_mut().set(page.data, sort.as_ref());
                             grid.delegate_mut().quick = quick;
                             grid.clear_selection(cx);
                             grid.refresh(cx);
-                            let data = &grid.delegate().data;
-                            let (rows, columns) = (data.rows.len(), data.columns.len());
+                            let rows = grid.delegate().data.rows.len();
                             if let Some((row, column)) = selected
                                 && row < rows
-                                && column < columns
+                                && let Some(column) = grid.delegate().shown_column(column)
                             {
                                 grid.set_selected_cell(row, column, cx);
                             }
@@ -985,6 +995,91 @@ impl DataView {
         .detach();
     }
 
+    /// Shows or hides a column of the table in view. The last one shown stays.
+    pub(crate) fn set_column_shown(&mut self, name: &str, shown: bool, cx: &mut Context<Self>) {
+        let sort = self.sort.clone();
+        self.grid.update(cx, |grid, cx| {
+            let delegate = grid.delegate_mut();
+            if shown {
+                delegate.hidden.remove(name);
+            } else {
+                let others = delegate
+                    .data
+                    .columns
+                    .iter()
+                    .filter(|c| c.as_str() != name && !delegate.hidden.contains(*c))
+                    .count();
+                if others == 0 {
+                    return;
+                }
+                delegate.hidden.insert(name.to_owned());
+            }
+            let data = delegate.data.clone();
+            delegate.set(data, sort.as_ref());
+            grid.clear_selection(cx);
+            grid.refresh(cx);
+        });
+        cx.notify();
+    }
+
+    /// A window to choose which columns of the table show.
+    pub(crate) fn choose_columns(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let Some(data) = view.upgrade() else {
+                return dialog;
+            };
+            let grid = data.read(cx).grid.clone();
+            let delegate = grid.read(cx).delegate();
+            let boxes: Vec<_> = delegate
+                .data
+                .columns
+                .iter()
+                .enumerate()
+                .map(|(index, name)| {
+                    let (view, label) = (view.clone(), name.clone());
+                    Checkbox::new(("column-shown", index))
+                        .label(SharedString::from(name.clone()))
+                        .checked(!delegate.hidden.contains(name))
+                        .on_click(move |checked: &bool, window, cx| {
+                            let _ = view
+                                .update(cx, |this, cx| this.set_column_shown(&label, *checked, cx));
+                            window.refresh();
+                        })
+                })
+                .collect();
+            let all = view.clone();
+            dialog.title(tr("data.columns")).w(px(360.)).child(
+                v_flex()
+                    .gap_3()
+                    .child(
+                        v_flex()
+                            .id("shown-columns")
+                            .gap_1()
+                            .max_h(px(320.))
+                            .overflow_y_scroll()
+                            .children(boxes),
+                    )
+                    .child(
+                        h_flex().justify_end().child(
+                            Button::new("columns-all")
+                                .label(tr("export_db.all"))
+                                .on_click(move |_, window, cx| {
+                                    let _ = all.update(cx, |this, cx| {
+                                        let names =
+                                            this.grid.read(cx).delegate().data.columns.clone();
+                                        for name in names {
+                                            this.set_column_shown(&name, true, cx);
+                                        }
+                                    });
+                                    window.refresh();
+                                }),
+                        ),
+                    ),
+            )
+        });
+    }
+
     fn choose_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
         window.open_dialog(cx, move |dialog, _, _| {
@@ -1135,6 +1230,14 @@ impl Render for DataView {
                             .on_click(cx.listener(|this, _, window, cx| {
                                 this.open_insert(window, cx);
                             })),
+                    )
+                    .child(
+                        Button::new("columns")
+                            .icon(KitIcon::Columns3)
+                            .tooltip(tr("data.columns"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.choose_columns(window, cx)),
+                            ),
                     )
                     .child(
                         Button::new("import")

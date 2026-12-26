@@ -230,3 +230,4 @@ export_db.drop: { en: Drop each table first, es: Borrar cada tabla antes, ca: Es
 export_db.export: { en: Export…, es: Exportar…, ca: Exportar…, fr: Exporter… }
 export_db.progress: { en: "%{done} of %{total} tables", es: "%{done} de %{total} tablas", ca: "%{done} de %{total} taules", fr: "%{done} tables sur %{total}" }
 export_db.done: { en: "%{tables} tables exported, %{rows} rows", es: "%{tables} tablas exportadas, %{rows} filas", ca: "%{tables} taules exportades, %{rows} files", fr: "%{tables} tables exportées, %{rows} lignes" }
+data.columns: { en: Columns, es: Columnas, ca: Columnes, fr: Colonnes }

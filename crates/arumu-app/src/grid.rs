@@ -64,6 +64,10 @@ pub struct Grid {
     pub marked: BTreeSet<usize>,
     /// The row a range of marked rows starts from.
     anchor: Option<usize>,
+    /// Columns the user has left out of the view, by name.
+    pub hidden: BTreeSet<String>,
+    /// The columns of `data` that are shown, in order: what the table's own indexes mean.
+    shown: Vec<usize>,
 }
 
 /// The rows marked after a click on `row`: with `toggle` (Ctrl) it is added or taken out, with
@@ -114,12 +118,38 @@ impl Grid {
         }
     }
 
+    /// The names of the columns shown.
+    pub fn shown_names(&self) -> Vec<String> {
+        self.shown
+            .iter()
+            .filter_map(|&i| self.data.columns.get(i).cloned())
+            .collect()
+    }
+
+    /// The column of the data that the table's column `shown` stands for.
+    pub fn data_column(&self, shown: usize) -> Option<usize> {
+        self.shown.get(shown).copied()
+    }
+
+    /// The table's column that shows the column `data` of the data, if it is not hidden.
+    pub fn shown_column(&self, data: usize) -> Option<usize> {
+        self.shown.iter().position(|&i| i == data)
+    }
+
     pub fn set(&mut self, data: Rows, sort: Option<&Sort>) {
-        self.columns = data
-            .columns
+        // Every column shows if the hidden ones are all there is.
+        let mut shown: Vec<usize> = (0..data.columns.len())
+            .filter(|&i| !self.hidden.contains(&data.columns[i]))
+            .collect();
+        if shown.is_empty() {
+            shown = (0..data.columns.len()).collect();
+        }
+        let names: Vec<String> = shown.iter().map(|&i| data.columns[i].clone()).collect();
+        self.columns = shown
             .iter()
             .enumerate()
-            .map(|(i, name)| {
+            .map(|(position, &i)| {
+                let name = &data.columns[i];
                 let longest = data
                     .rows
                     .iter()
@@ -130,9 +160,9 @@ impl Grid {
                     .unwrap_or(0)
                     .max(name.chars().count() + 3);
                 let width = (longest as f32 * 8. + 24.).clamp(70., 420.);
-                let dragged = self.widths.as_ref().filter(|w| w.0 == data.columns);
+                let dragged = self.widths.as_ref().filter(|w| w.0 == names);
                 let width = dragged
-                    .and_then(|w| w.1.get(i).copied())
+                    .and_then(|w| w.1.get(position).copied())
                     .unwrap_or(px(width));
                 // Columns are keyed by position: results may repeat names.
                 let column = Column::new(i.to_string(), name.clone()).width(width);
@@ -147,6 +177,7 @@ impl Grid {
             })
             .collect();
         self.data = data;
+        self.shown = shown;
         self.editor = None;
         self.marked.clear();
         self.anchor = None;
@@ -316,8 +347,11 @@ impl TableDelegate for Grid {
         window: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) {
-        let (Some(on_sort), Some(column)) = (self.on_sort.clone(), self.data.columns.get(col_ix))
-        else {
+        let (Some(on_sort), Some(column)) = (
+            self.on_sort.clone(),
+            self.data_column(col_ix)
+                .and_then(|i| self.data.columns.get(i)),
+        ) else {
             return;
         };
         let direction = match sort {
@@ -340,6 +374,10 @@ impl TableDelegate for Grid {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        // The table counts the columns it shows; the rest of the program, those of the data.
+        let Some(col_ix) = self.data_column(col_ix) else {
+            return div().into_any_element();
+        };
         let at = (row_ix, col_ix);
         if let Some(editor) = self.editor.as_ref().filter(|e| (e.row, e.column) == at) {
             let cancel = cx.listener(|table, _: &Escape, window, cx| {
@@ -385,6 +423,7 @@ impl TableDelegate for Grid {
     }
 
     fn cell_text(&self, row_ix: usize, col_ix: usize, _: &App) -> String {
+        let col_ix = self.data_column(col_ix).unwrap_or(usize::MAX);
         match self.data.rows.get(row_ix).and_then(|row| row.get(col_ix)) {
             Some(Value::Text(text)) => text.to_string(),
             _ => String::new(),

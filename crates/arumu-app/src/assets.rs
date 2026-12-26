@@ -28,7 +28,8 @@ gpui_kit_assets::icon_assets!(
         CalendarClock,
         WandSparkles,
         FolderOpen,
-        Save
+        Save,
+        Columns3
     ]
 );
 
@@ -81,6 +82,7 @@ mod tests {
             "wand-sparkles",
             "folder-open",
             "save",
+            "columns-3",
             "plus",
             "refresh-cw",
             "settings",

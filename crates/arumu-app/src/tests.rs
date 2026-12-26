@@ -186,6 +186,40 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         3
     );
 
+    // A column can be left out of the view; the ones that stay keep their data, and the last one
+    // cannot be hidden.
+    let shown = |cx: &mut VisualTestContext| {
+        cx.read(|cx| data.read(cx).grid.read(cx).delegate().shown_names())
+    };
+    let all = shown(cx);
+    assert!(all.len() >= 2, "{all:?}");
+    cx.update(|_, cx| data.update(cx, |this, cx| this.set_column_shown(&all[0], false, cx)));
+    assert_eq!(shown(cx), all[1..]);
+    let second = cx.read(|cx| {
+        let grid = data.read(cx).grid.read(cx);
+        let delegate = grid.delegate();
+        let text = gpui_component::table::TableDelegate::cell_text(delegate, 0, 0, cx);
+        (delegate.data_column(0), text)
+    });
+    assert_eq!(second.0, Some(1));
+    let expected = cx.read(
+        |cx| match &data.read(cx).grid.read(cx).delegate().data.rows[0][1] {
+            Value::Text(text) => text.to_string(),
+            _ => String::new(),
+        },
+    );
+    assert_eq!(second.1, expected);
+    for name in &all[1..] {
+        cx.update(|_, cx| data.update(cx, |this, cx| this.set_column_shown(name, false, cx)));
+    }
+    assert_eq!(shown(cx).len(), 1);
+    cx.update(|_, cx| data.update(cx, |this, cx| this.set_column_shown(&all[0], true, cx)));
+    assert_eq!(shown(cx).len(), 2);
+    for name in &all {
+        cx.update(|_, cx| data.update(cx, |this, cx| this.set_column_shown(name, true, cx)));
+    }
+    assert_eq!(shown(cx), all);
+
     // The arrows walk the tree from the line clicked last, opening tables.
     let index = cx.read(|cx| {
         let nodes = &workspace.read(cx).nodes;
