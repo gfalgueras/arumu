@@ -1083,6 +1083,7 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         form.update(cx, |form, cx| {
             form.pick_engine(2, window, cx);
             form.fill_file("local", &file.to_string_lossy(), window, cx);
+            form.mark("scratch", 4, true, window, cx);
             form.submit(cx);
         })
     });
@@ -1091,6 +1092,26 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     });
     let saved = Storage::new(&dir).connections().unwrap();
     assert_eq!(saved[0].engine, "sqlite");
+    // The comment, the colour (the fourth of the palette) and the startup flag are kept.
+    assert_eq!(
+        (
+            saved[0].comment(),
+            saved[0].color(),
+            saved[0].connects_on_start()
+        ),
+        (Some("scratch"), Some("blue"), true)
+    );
+    // A connection that connects on start opens when the application restores its session.
+    cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));
+    cx.read(|cx| assert!(!workspace.read(cx).sessions.contains_key("local")));
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.restore_connections(&Default::default(), window, cx)
+        })
+    });
+    wait(cx, "the connection that opens on start", |cx| {
+        cx.read(|cx| workspace.read(cx).sessions.contains_key("local"))
+    });
 
     let driver = cx.read(|cx| workspace.read(cx).sessions["local"].driver.clone());
     let script = [

@@ -294,7 +294,14 @@ impl Workspace {
                 let label: SharedString = name.clone().into();
                 let edit = name.clone();
                 let close = name.clone();
-                let server = if at_cursor {
+                let saved = self.connection(&name);
+                let marker = saved
+                    .and_then(|c| c.color())
+                    .and_then(|color| look::marker(cx, color));
+                let comment = saved.and_then(|c| c.comment().map(str::to_owned));
+                let server = if let Some(marker) = marker {
+                    marker
+                } else if at_cursor {
                     link
                 } else if connected {
                     look::emerald(cx)
@@ -320,6 +327,15 @@ impl Workspace {
                         .font_weight(FontWeight::SEMIBOLD)
                         .child(label),
                 )
+                .children((!compact).then_some(comment).flatten().map(|comment| {
+                    div()
+                        .flex_none()
+                        .max_w(px(90.))
+                        .truncate()
+                        .text_xs()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(SharedString::from(comment))
+                }))
                 .children(
                     busy.then(|| div().text_xs().text_color(link).child(tr("app.connecting"))),
                 )

@@ -13,6 +13,19 @@ fn pick(cx: &App, light: u32, dark: u32) -> Hsla {
     .into()
 }
 
+/// The colour a connection is marked with, as it shows on the sidebar.
+pub fn marker(cx: &App, name: &str) -> Option<Hsla> {
+    let (light, dark) = match name {
+        "red" => (0xdc2626, 0xf87171),
+        "orange" => (0xea580c, 0xfb923c),
+        "green" => (0x16a34a, 0x4ade80),
+        "blue" => (0x2563eb, 0x60a5fa),
+        "purple" => (0x9333ea, 0xc084fc),
+        _ => return None,
+    };
+    Some(pick(cx, light, dark))
+}
+
 /// `text-emerald-600 dark:text-emerald-400`: the open connection, saved or added.
 pub fn emerald(cx: &App) -> Hsla {
     pick(cx, 0x059669, 0x34d399)

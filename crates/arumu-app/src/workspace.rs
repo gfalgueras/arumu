@@ -270,7 +270,7 @@ impl Workspace {
         this
     }
 
-    fn restore_connections(
+    pub(crate) fn restore_connections(
         &mut self,
         session: &SessionState,
         window: &mut Window,
@@ -288,6 +288,16 @@ impl Workspace {
                 .collect();
             self.restoring.insert(name.clone(), expanded);
             self.connect(name.clone(), false, window, cx);
+        }
+        // The ones that always open, which the session may not have had open.
+        let on_start: Vec<String> = self
+            .saved
+            .iter()
+            .filter(|c| c.connects_on_start() && !session.active_server_names.contains(&c.name))
+            .map(|c| c.name.clone())
+            .collect();
+        for name in on_start {
+            self.connect(name, false, window, cx);
         }
     }
 

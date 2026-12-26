@@ -278,3 +278,12 @@ tree.flush_logs: { en: Flush logs, es: Rotar registros, ca: Rota registres, fr: 
 tree.flush_status: { en: Reset status counters, es: Reiniciar contadores de estado, ca: Reinicia comptadors d’estat, fr: Remettre à zéro les compteurs d’état }
 tree.flush_hosts: { en: Flush hosts, es: Vaciar la caché de hosts, ca: Buida la memòria cau d’hosts, fr: Vider le cache des hôtes }
 conn.ask_password: { en: Ask for the password each time, es: Pedir la contraseña cada vez, ca: Demana la contrasenya cada vegada, fr: Demander le mot de passe à chaque fois }
+conn.comment: { en: Comment, es: Comentario, ca: Comentari, fr: Commentaire }
+conn.color: { en: Colour, es: Color, ca: Color, fr: Couleur }
+conn.color_none: { en: None, es: Ninguno, ca: Cap, fr: Aucune }
+conn.color_red: { en: Red, es: Rojo, ca: Vermell, fr: Rouge }
+conn.color_orange: { en: Orange, es: Naranja, ca: Taronja, fr: Orange }
+conn.color_green: { en: Green, es: Verde, ca: Verd, fr: Vert }
+conn.color_blue: { en: Blue, es: Azul, ca: Blau, fr: Bleu }
+conn.color_purple: { en: Purple, es: Morado, ca: Lila, fr: Violet }
+conn.on_start: { en: Connect when the application starts, es: Conectar al iniciar la aplicación, ca: Connecta en iniciar l’aplicació, fr: Se connecter au démarrage de l’application }

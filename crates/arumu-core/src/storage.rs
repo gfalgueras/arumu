@@ -224,7 +224,60 @@ pub struct SavedConfig {
     pub other: Map<String, Json>,
 }
 
+/// The colours a connection can be marked with, by the name written in the file.
+pub const CONNECTION_COLORS: [&str; 5] = ["red", "orange", "green", "blue", "purple"];
+
 impl SavedConnection {
+    /// The colour the connection is marked with, one of [`CONNECTION_COLORS`].
+    pub fn color(&self) -> Option<&str> {
+        self.other
+            .get("color")
+            .and_then(Json::as_str)
+            .filter(|c| CONNECTION_COLORS.contains(c))
+    }
+
+    pub fn set_color(&mut self, color: Option<&str>) {
+        match color {
+            Some(color) => self
+                .other
+                .insert("color".into(), Json::String(color.into())),
+            None => self.other.remove("color"),
+        };
+    }
+
+    /// A note about the connection.
+    pub fn comment(&self) -> Option<&str> {
+        self.other
+            .get("comment")
+            .and_then(Json::as_str)
+            .filter(|c| !c.is_empty())
+    }
+
+    pub fn set_comment(&mut self, comment: &str) {
+        if comment.is_empty() {
+            self.other.remove("comment");
+        } else {
+            self.other
+                .insert("comment".into(), Json::String(comment.into()));
+        }
+    }
+
+    /// Whether the connection opens when the application starts.
+    pub fn connects_on_start(&self) -> bool {
+        self.other
+            .get("connectOnStart")
+            .and_then(Json::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn set_connects_on_start(&mut self, on: bool) {
+        if on {
+            self.other.insert("connectOnStart".into(), Json::Bool(true));
+        } else {
+            self.other.remove("connectOnStart");
+        }
+    }
+
     /// Whether the password is typed each time the connection is opened, and never kept.
     pub fn asks_password(&self) -> bool {
         self.other
@@ -491,6 +544,32 @@ mod tests {
             !serde_json::to_string(&connection)
                 .unwrap()
                 .contains("askPassword")
+        );
+    }
+
+    #[test]
+    fn marks_a_connection_with_colour_comment_and_startup() {
+        let json = r#"{"name":"a","type":"mysql","color":"fuchsia","config":{"host":"h","port":3306,"user":"u"}}"#;
+        let mut connection: SavedConnection = serde_json::from_str(json).unwrap();
+        // A colour that is not in the palette is kept in the file but not used.
+        assert_eq!(connection.color(), None);
+        connection.set_color(Some("red"));
+        connection.set_comment("production");
+        connection.set_connects_on_start(true);
+        let again: SavedConnection =
+            serde_json::from_str(&serde_json::to_string(&connection).unwrap()).unwrap();
+        assert_eq!(again.color(), Some("red"));
+        assert_eq!(again.comment(), Some("production"));
+        assert!(again.connects_on_start());
+        connection.set_color(None);
+        connection.set_comment("");
+        connection.set_connects_on_start(false);
+        let written = serde_json::to_string(&connection).unwrap();
+        assert!(
+            !written.contains("color")
+                && !written.contains("comment")
+                && !written.contains("connectOnStart"),
+            "{written}"
         );
     }
 

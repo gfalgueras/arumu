@@ -96,7 +96,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] F4. Connection timeout, query timeout and keep-alive ping
 - [ ] F5. Compression and extra connection options (MySQL)
 - [ ] F6. Startup script run after connecting
-- [ ] F7. Per-connection colour and comment; "Connect on startup"
+- [x] F7. Per-connection colour and comment; "Connect on startup"
 - [ ] F8. Auto reconnect on a lost connection
 - [x] F9. Prompt for the password at connect time
 - [x] F10. Server version and details shown for the connection

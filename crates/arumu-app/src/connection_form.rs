@@ -1,6 +1,6 @@
 //! The add/edit connection dialog.
 
-use arumu_core::storage::{SavedConfig, SavedConnection};
+use arumu_core::storage::{CONNECTION_COLORS, SavedConfig, SavedConnection};
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
     PathPromptOptions, Render, SharedString, Styled as _, Window, div,
@@ -61,6 +61,10 @@ pub struct ConnectionForm {
     file_path: Entity<InputState>,
     hidden: Entity<InputState>,
     ask_password: bool,
+    comment: Entity<InputState>,
+    /// Index in [`CONNECTION_COLORS`], or none.
+    color: Option<usize>,
+    on_start: bool,
     pub message: Option<SharedString>,
 }
 
@@ -103,6 +107,18 @@ impl ConnectionForm {
         let file_path = input(config.file_path.unwrap_or_default(), cx);
         let hidden = input(config.default_filter.unwrap_or_default(), cx);
         let ask_password = original.as_ref().is_some_and(|c| c.asks_password());
+        let comment = input(
+            original
+                .as_ref()
+                .and_then(|c| c.comment().map(str::to_owned))
+                .unwrap_or_default(),
+            cx,
+        );
+        let color = original
+            .as_ref()
+            .and_then(|c| c.color())
+            .and_then(|c| CONNECTION_COLORS.iter().position(|k| *k == c));
+        let on_start = original.as_ref().is_some_and(|c| c.connects_on_start());
         let placeholder = if original.is_some() {
             tr("conn.password_keep")
         } else {
@@ -125,8 +141,16 @@ impl ConnectionForm {
             file_path,
             hidden,
             ask_password,
+            comment,
+            color,
+            on_start,
             message,
         }
+    }
+
+    /// Picks the colour at `index` of the buttons: the first is no colour.
+    pub(crate) fn pick_color(&mut self, index: usize, _: &mut Window, _: &mut Context<Self>) {
+        self.color = index.checked_sub(1);
     }
 
     /// Switches engine, moving port and user that are still the old defaults.
@@ -173,6 +197,22 @@ impl ConnectionForm {
             }
         })
         .detach();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn mark(
+        &mut self,
+        comment: &str,
+        color: usize,
+        on_start: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let comment = comment.to_owned();
+        self.comment
+            .update(cx, |input, cx| input.set_value(comment, window, cx));
+        self.pick_color(color, window, cx);
+        self.on_start = on_start;
     }
 
     #[cfg(test)]
@@ -228,6 +268,9 @@ impl ConnectionForm {
         }
         connection.name = name;
         connection.set_asks_password(!file && self.ask_password);
+        connection.set_comment(&text(&self.comment));
+        connection.set_color(self.color.map(|i| CONNECTION_COLORS[i]));
+        connection.set_connects_on_start(self.on_start);
         // Keeps an imported `mariadb` or `postgresql` as it was written.
         if self
             .original
@@ -256,6 +299,15 @@ impl Render for ConnectionForm {
                 .child(div().text_sm().child(tr(label)))
                 .child(Input::new(input))
         };
+        let colors: Vec<SharedString> = [
+            tr("conn.color_none"),
+            tr("conn.color_red"),
+            tr("conn.color_orange"),
+            tr("conn.color_green"),
+            tr("conn.color_blue"),
+            tr("conn.color_purple"),
+        ]
+        .into();
         let labels = ENGINES.each_ref().map(|e| SharedString::from(e.label));
         let engines = choices("engine", &labels, self.engine, cx, Self::pick_engine);
         let fields = if ENGINES[self.engine].port == 0 {
@@ -303,6 +355,28 @@ impl Render for ConnectionForm {
             .child(engines)
             .child(field("conn.name", &self.name))
             .child(fields)
+            .child(field("conn.comment", &self.comment))
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(div().text_sm().child(tr("conn.color")))
+                    .child(choices(
+                        "color",
+                        &colors,
+                        self.color.map_or(0, |i| i + 1),
+                        cx,
+                        Self::pick_color,
+                    )),
+            )
+            .child(
+                Checkbox::new("on-start")
+                    .label(tr("conn.on_start"))
+                    .checked(self.on_start)
+                    .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                        this.on_start = *checked;
+                        cx.notify();
+                    })),
+            )
             .child(
                 h_flex().justify_end().child(
                     Button::new("save-connection")
