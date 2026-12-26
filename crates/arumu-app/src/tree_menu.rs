@@ -34,6 +34,8 @@ pub(crate) enum TreeAction {
     OpenData,
     OpenStructure,
     CopyName,
+    /// Writes the name, quoted, in the query being written.
+    InsertName,
     CopyCreate,
     CreateDatabase,
     AlterDatabase,
@@ -85,6 +87,7 @@ impl TreeAction {
             TreeAction::OpenData => "tree.open_data",
             TreeAction::OpenStructure => "tree.open_structure",
             TreeAction::CopyName => "tree.copy_name",
+            TreeAction::InsertName => "tree.insert_name",
             TreeAction::CopyCreate => "tree.copy_create",
             TreeAction::CreateDatabase => "tree.create_database",
             TreeAction::AlterDatabase => "tree.alter_database",
@@ -195,7 +198,13 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
         ],
         Node::Table { view: true, .. } => vec![
             vec![OpenData, OpenStructure],
-            vec![CopyName, ShowDefinition, EditDefinition, CopyCreate],
+            vec![
+                CopyName,
+                InsertName,
+                ShowDefinition,
+                EditDefinition,
+                CopyCreate,
+            ],
             vec![Generate(Template::Select)],
             vec![DropObject],
             vec![Refresh],
@@ -207,7 +216,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
         ],
         Node::Table { .. } => vec![
             vec![OpenData, OpenStructure],
-            vec![CopyName, CopyCreate],
+            vec![CopyName, InsertName, CopyCreate],
             Template::ALL.into_iter().map(Generate).collect(),
             vec![RenameTable, DuplicateTable],
             vec![TruncateTable, DropTable],
@@ -399,6 +408,24 @@ impl Workspace {
                     connection, name, ..
                 },
             ) => self.name_table(connection, name, "", action, window, cx),
+            (
+                TreeAction::InsertName,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.insert_name(connection, name, window, cx),
+            (
+                TreeAction::InsertName,
+                Node::Table {
+                    connection, name, ..
+                },
+            ) => self.insert_name(connection, name, window, cx),
+            (
+                TreeAction::InsertName,
+                Node::Object {
+                    connection, object, ..
+                },
+            ) => self.insert_name(connection, &object.name, window, cx),
             (TreeAction::CopyName, Node::Database { name, .. }) => {
                 self.copy(name.clone(), window, cx)
             }
@@ -763,6 +790,34 @@ impl Workspace {
             });
         })
         .detach();
+    }
+
+    /// Writes the name, quoted for the engine, where the cursor is in a query tab; one is made if
+    /// there is none.
+    pub(crate) fn insert_name(
+        &mut self,
+        connection: &str,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let quoted = session.driver.escape_identifier(name);
+        if self.tabs.is_empty() {
+            self.add_tab(window, cx);
+        }
+        let view = match self.active_view() {
+            Some(view) => view,
+            None => {
+                let id = self.tabs[0].id.clone();
+                self.activate(View::Query(id), window, cx);
+                self.tabs[0].view.clone()
+            }
+        };
+        view.update(cx, |view, cx| view.insert_text(&quoted, window, cx));
+        self.schedule_save(cx);
     }
 
     /// A new tab holding `sql`, that runs on the database of that connection.

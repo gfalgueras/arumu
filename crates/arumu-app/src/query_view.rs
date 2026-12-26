@@ -270,6 +270,15 @@ impl QueryView {
         .detach();
     }
 
+    /// Writes `text` where the cursor is, and gives the editor the focus.
+    pub(crate) fn insert_text(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.editor.update(cx, |editor, cx| {
+            editor.insert(text, window, cx);
+            editor.focus(window, cx);
+        });
+    }
+
     /// Writes a function where the cursor is, with the cursor inside its parentheses.
     pub(crate) fn insert_function(
         &mut self,

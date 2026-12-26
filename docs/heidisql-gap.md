@@ -24,7 +24,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] A16. Table kind icons and details (rows, engine, created, updated, comment) in a database tab
 - [x] A17. Sort the tables of the tree by name or size; collapse all
 - [x] A18. "Disconnect all" in the connection menu
-- [ ] A19. Drag a table name into the editor
+- [x] A19. Put a table name in the editor (tree menu: Insert the name in the query; dragging is not done)
 
 ## B. Table structure
 

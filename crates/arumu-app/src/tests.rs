@@ -1357,6 +1357,27 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         })
     });
 
+    // The tree menu writes the name of the table, quoted, in the query tab.
+    let line = Node::Table {
+        connection: "local".into(),
+        database: "main".into(),
+        name: "notes".into(),
+        size: 0,
+        view: false,
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.add_tab(window, cx);
+            this.tree_action(&line, TreeAction::InsertName, window, cx)
+        })
+    });
+    cx.read(|cx| {
+        let view = workspace.read(cx).active_view().unwrap();
+        assert_eq!(
+            view.read(cx).editor.read(cx).value().to_string(),
+            "\"notes\""
+        );
+    });
     // The tree menu copies the CREATE statement and the name of the table.
     let line = Node::Table {
         connection: "local".into(),

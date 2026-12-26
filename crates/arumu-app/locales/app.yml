@@ -315,3 +315,4 @@ tree.new_procedure: { en: New procedure…, es: Nuevo procedimiento…, ca: Nou 
 tree.new_function: { en: New function…, es: Nueva función…, ca: Nova funció…, fr: Nouvelle fonction… }
 tree.new_trigger: { en: New trigger…, es: Nuevo trigger…, ca: Nou trigger…, fr: Nouveau trigger… }
 tree.new_event: { en: New event…, es: Nuevo evento…, ca: Nou esdeveniment…, fr: Nouvel événement… }
+tree.insert_name: { en: Insert the name in the query, es: Insertar el nombre en la consulta, ca: Insereix el nom a la consulta, fr: Insérer le nom dans la requête }
