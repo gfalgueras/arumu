@@ -51,8 +51,8 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] C11. Export the result of a query tab (same formats)
 - [ ] C12. Post or cancel edits in a batch
 - [ ] C13. Row count of the whole table (exact), refresh interval
-- [ ] C14. Reset sorting; sort by several columns
-- [ ] C15. Show the SQL that loaded the data
+- [x] C14. Sort by several columns (Ctrl or Shift on a column head adds it; a third click takes it out)
+- (skip) C15. Show the SQL that loaded the data: the statement log already shows it
 
 ## D. SQL editor
 

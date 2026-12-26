@@ -37,7 +37,7 @@ fn same(a: Option<&Connection>, b: Option<&Connection>) -> bool {
 
 fn set_grid(grid: &Entity<TableState<Grid>>, rows: Rows, cx: &mut gpui::App) {
     grid.update(cx, |grid, cx| {
-        grid.delegate_mut().set(rows, None);
+        grid.delegate_mut().set(rows, &[]);
         grid.refresh(cx);
     });
 }

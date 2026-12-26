@@ -378,7 +378,7 @@ impl QueryView {
                             self.messages.push(message.to_string().into());
                         }
                         let mut grid = Grid::default();
-                        grid.set(rows, None);
+                        grid.set(rows, &[]);
                         self.results
                             .push(cx.new(|cx| TableState::new(grid, window, cx)));
                         rust_i18n::t!("query.rows", count = count)

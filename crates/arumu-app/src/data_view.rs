@@ -26,7 +26,7 @@ use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex,
 use gpui_kit_assets::IconName as KitIcon;
 
 use crate::filters::{Changed, FilterBar};
-use crate::grid::{CellAction, CellEditor, Grid};
+use crate::grid::{CellAction, CellEditor, Grid, sorted_by};
 use crate::import_dialog::{Import, ImportDialog};
 use crate::row_form::{NewRow, RowForm};
 use crate::ui::{notify_error, striped_table};
@@ -77,7 +77,7 @@ type TableKey = (usize, String, String);
 
 struct Remembered {
     page: u64,
-    sort: Option<Sort>,
+    sort: Vec<Sort>,
     filter: String,
     widths: Option<(Vec<String>, Vec<Pixels>)>,
     hidden: std::collections::BTreeSet<String>,
@@ -106,7 +106,7 @@ pub struct DataView {
     built_filter: String,
     /// The filter in effect, which the box only replaces on Enter.
     applied_filter: String,
-    pub(crate) sort: Option<Sort>,
+    pub(crate) sort: Vec<Sort>,
     pub(crate) page: u64,
     /// Oldest first.
     memory: Vec<(TableKey, Remembered)>,
@@ -137,9 +137,9 @@ impl DataView {
         let view: WeakEntity<Self> = cx.weak_entity();
         let actions = view.clone();
         let delegate = Grid::editable(
-            move |sort, window, cx| {
+            move |change, window, cx| {
                 let _ = view.update(cx, |this, cx| {
-                    this.sort = sort;
+                    this.sort = sorted_by(&this.sort, &change);
                     this.page = 0;
                     this.load(window, cx);
                 });
@@ -222,7 +222,7 @@ impl DataView {
             filters,
             built_filter: String::new(),
             applied_filter: String::new(),
-            sort: None,
+            sort: Vec::new(),
             page: 0,
             memory: Vec::new(),
             total: 0,
@@ -316,7 +316,7 @@ impl DataView {
     /// Reads the table again after its columns or keys have changed.
     pub fn structure_changed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // The column sorted by may no longer exist.
-        self.sort = None;
+        self.sort.clear();
         self.load(window, cx);
     }
 
@@ -325,7 +325,7 @@ impl DataView {
         self.error = None;
         self.loading = false;
         self.grid.update(cx, |grid, cx| {
-            grid.delegate_mut().set(Default::default(), None);
+            grid.delegate_mut().set(Default::default(), &[]);
             grid.clear_selection(cx);
             grid.refresh(cx);
         });
@@ -359,7 +359,7 @@ impl DataView {
             table: source.table.clone(),
             limit: PAGE_SIZE,
             offset: self.page * PAGE_SIZE,
-            sort: self.sort.iter().cloned().collect(),
+            sort: self.sort.clone(),
             filter: self.applied_filter.clone(),
         };
         self.generation += 1;
@@ -419,7 +419,7 @@ impl DataView {
                             let selected = grid
                                 .selected_cell()
                                 .and_then(|(r, c)| Some((r, grid.delegate().data_column(c)?)));
-                            grid.delegate_mut().set(page.data, sort.as_ref());
+                            grid.delegate_mut().set(page.data, &sort);
                             grid.delegate_mut().quick = quick;
                             grid.clear_selection(cx);
                             grid.refresh(cx);
@@ -1104,7 +1104,7 @@ impl DataView {
                 delegate.hidden.insert(name.to_owned());
             }
             let data = delegate.data.clone();
-            delegate.set(data, sort.as_ref());
+            delegate.set(data, &sort);
             grid.clear_selection(cx);
             grid.refresh(cx);
         });
@@ -1228,7 +1228,7 @@ impl DataView {
             table: source.table.clone(),
             limit: 0,
             offset: 0,
-            sort: self.sort.iter().cloned().collect(),
+            sort: self.sort.clone(),
             filter: self.applied_filter.clone(),
         };
         let page = (!all).then(|| self.grid.read(cx).delegate().data.clone());

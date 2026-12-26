@@ -23,7 +23,15 @@ use crate::tr;
 /// Longer cells are cut for display; the full value is kept.
 const MAX_SHOWN_CHARS: usize = 300;
 
-type SortHandler = Rc<dyn Fn(Option<Sort>, &mut Window, &mut App)>;
+/// A click on a column head: the column, the order it now has (`None` to stop sorting by it),
+/// and whether it joins the other columns sorted by (Ctrl or Shift) or replaces them.
+pub struct SortChange {
+    pub column: String,
+    pub direction: Option<SortDirection>,
+    pub add: bool,
+}
+
+type SortHandler = Rc<dyn Fn(SortChange, &mut Window, &mut App)>;
 type ActionHandler = Rc<dyn Fn(CellAction, usize, usize, &mut Window, &mut App)>;
 
 /// What a cell asks of the table it belongs to.
@@ -74,6 +82,28 @@ pub struct Grid {
     pub current_match: Option<(usize, usize)>,
 }
 
+/// The columns sorted by once `change` is made: alone, or among the ones there were, where the
+/// column keeps its place if it was already one of them.
+pub fn sorted_by(current: &[Sort], change: &SortChange) -> Vec<Sort> {
+    let sort = change.direction.map(|direction| Sort {
+        column: change.column.clone(),
+        direction,
+    });
+    if !change.add {
+        return sort.into_iter().collect();
+    }
+    let mut sorts = current.to_vec();
+    match (sorts.iter().position(|s| s.column == change.column), sort) {
+        (Some(at), Some(sort)) => sorts[at] = sort,
+        (Some(at), None) => {
+            sorts.remove(at);
+        }
+        (None, Some(sort)) => sorts.push(sort),
+        (None, None) => {}
+    }
+    sorts
+}
+
 /// The rows marked after a click on `row`: with `toggle` (Ctrl) it is added or taken out, with
 /// `range` (Shift) every row from `anchor` to it is added, and with neither only it is left,
 /// which is no mark at all.
@@ -112,7 +142,7 @@ impl Grid {
     /// A grid over a table: its headers ask `on_sort` to reorder the data, and
     /// its cells ask `on_action` to change it.
     pub fn editable(
-        on_sort: impl Fn(Option<Sort>, &mut Window, &mut App) + 'static,
+        on_sort: impl Fn(SortChange, &mut Window, &mut App) + 'static,
         on_action: impl Fn(CellAction, usize, usize, &mut Window, &mut App) + 'static,
     ) -> Self {
         Grid {
@@ -161,7 +191,7 @@ impl Grid {
         self.shown.iter().position(|&i| i == data)
     }
 
-    pub fn set(&mut self, data: Rows, sort: Option<&Sort>) {
+    pub fn set(&mut self, data: Rows, sort: &[Sort]) {
         // Every column shows if the hidden ones are all there is.
         let mut shown: Vec<usize> = (0..data.columns.len())
             .filter(|&i| !self.hidden.contains(&data.columns[i]))
@@ -194,7 +224,7 @@ impl Grid {
                 if self.on_sort.is_none() {
                     return column;
                 }
-                match sort.filter(|s| s.column == *name).map(|s| s.direction) {
+                match sort.iter().find(|s| s.column == *name).map(|s| s.direction) {
                     Some(SortDirection::Ascending) => column.ascending(),
                     Some(SortDirection::Descending) => column.descending(),
                     None => column.sortable(),
@@ -384,12 +414,14 @@ impl TableDelegate for Grid {
             ColumnSort::Descending => Some(SortDirection::Descending),
             ColumnSort::Default => None,
         };
-        let sort = direction.map(|direction| Sort {
+        let keys = window.modifiers();
+        let change = SortChange {
             column: column.clone(),
             direction,
-        });
+            add: keys.secondary(cx) || keys.shift,
+        };
         // The handler reloads this table, so it cannot run inside its update.
-        window.defer(cx, move |window, cx| on_sort(sort, window, cx));
+        window.defer(cx, move |window, cx| on_sort(change, window, cx));
     }
 
     fn render_td(
@@ -473,6 +505,42 @@ mod tests {
     }
 
     #[test]
+    fn sorts_by_one_column_or_several() {
+        use super::{SortChange, sorted_by};
+        use arumu_core::{Sort, SortDirection::*};
+        let by = |column: &str, direction| Sort {
+            column: column.into(),
+            direction,
+        };
+        let change = |column: &str, direction, add| SortChange {
+            column: column.into(),
+            direction,
+            add,
+        };
+        let now = [by("a", Ascending), by("b", Descending)];
+        // A click alone sorts by that column only, and ends the sort when it has no order left.
+        assert_eq!(
+            sorted_by(&now, &change("c", Some(Ascending), false)),
+            [by("c", Ascending)]
+        );
+        assert!(sorted_by(&now, &change("a", None, false)).is_empty());
+        // With Ctrl or Shift the column joins the rest, keeping its place if it was there.
+        assert_eq!(
+            sorted_by(&now, &change("c", Some(Descending), true)),
+            [by("a", Ascending), by("b", Descending), by("c", Descending)]
+        );
+        assert_eq!(
+            sorted_by(&now, &change("a", Some(Descending), true)),
+            [by("a", Descending), by("b", Descending)]
+        );
+        assert_eq!(
+            sorted_by(&now, &change("a", None, true)),
+            [by("b", Descending)]
+        );
+        assert_eq!(sorted_by(&now, &change("z", None, true)), now);
+    }
+
+    #[test]
     fn finds_text_in_the_columns_shown() {
         let mut grid = Grid::default();
         let text = |t: &str| Value::text(t);
@@ -485,14 +553,14 @@ mod tests {
             ],
             truncated: false,
         };
-        grid.set(data.clone(), None);
+        grid.set(data.clone(), &[]);
         // Row by row, whatever the case, and a NULL holds nothing.
         assert_eq!(grid.find("an"), [(0, 1), (0, 2), (2, 1)]);
         assert_eq!(grid.find("ZZ"), []);
         assert_eq!(grid.find(""), []);
         // A column left out is not looked in.
         grid.hidden.insert("note".into());
-        grid.set(data, None);
+        grid.set(data, &[]);
         assert_eq!(grid.find("an"), [(0, 1), (2, 1)]);
         assert_eq!(grid.shown_column(1), Some(1));
         assert_eq!(grid.shown_column(2), None);

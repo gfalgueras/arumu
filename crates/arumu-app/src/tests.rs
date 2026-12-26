@@ -12,7 +12,7 @@ use gpui::{
     App as GpuiApp, AppContext as _, Context, Empty, Entity, IntoElement, Modifiers, MouseButton,
     Render, TestAppContext, VisualTestContext, Window,
 };
-use gpui_component::table::{Column, TableDelegate, TableState};
+use gpui_component::table::{Column, ColumnSort, TableDelegate, TableState};
 use gpui_component::{Root, WindowExt as _};
 
 use crate::history_panel::Picked;
@@ -219,6 +219,41 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         cx.update(|_, cx| data.update(cx, |this, cx| this.set_column_shown(name, true, cx)));
     }
     assert_eq!(shown(cx), all);
+
+    // A click on a head sorts by that column; with Shift it adds to the columns sorted by.
+    let sort_by = |cx: &mut VisualTestContext, column: usize, how| {
+        let grid = cx.read(|cx| data.read(cx).grid.clone());
+        cx.update(|window, cx| {
+            grid.update(cx, |table, cx| {
+                table.delegate_mut().perform_sort(column, how, window, cx)
+            })
+        });
+        cx.run_until_parked();
+    };
+    let names = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.read(|cx| {
+            data.read(cx)
+                .sort
+                .iter()
+                .map(|s| s.column.clone())
+                .collect()
+        })
+    };
+    sort_by(cx, 0, ColumnSort::Descending);
+    assert_eq!(names(cx), ["id"]);
+    cx.simulate_event(gpui::ModifiersChangedEvent {
+        modifiers: Modifiers::shift(),
+        capslock: Default::default(),
+    });
+    sort_by(cx, 1, ColumnSort::Ascending);
+    assert_eq!(names(cx), ["id", "name"]);
+    cx.simulate_event(gpui::ModifiersChangedEvent {
+        modifiers: Modifiers::default(),
+        capslock: Default::default(),
+    });
+    sort_by(cx, 1, ColumnSort::Default);
+    assert!(names(cx).is_empty());
+    wait(cx, "the rows sorted again", loaded);
 
     // Looking for text marks the cells that hold it, and the arrows go from one to the next.
     cx.update(|window, cx| {

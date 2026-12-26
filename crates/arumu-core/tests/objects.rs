@@ -189,7 +189,39 @@ async fn tables(driver: &Connection, db: &str) {
         data.contains("INSERT INTO") && !data.contains("CREATE"),
         "{data}"
     );
-    go(vec!["DELETE FROM pets WHERE id = 3".into()])
+    // Several columns sort together, each in its own direction.
+    go(vec!["INSERT INTO pets VALUES (4, 'rex')".into()])
+        .await
+        .unwrap();
+    let query = TableQuery {
+        database: db.to_owned(),
+        table: "pets".into(),
+        limit: 10,
+        offset: 0,
+        sort: vec![
+            Sort {
+                column: "name".into(),
+                direction: SortDirection::Ascending,
+            },
+            Sort {
+                column: "id".into(),
+                direction: SortDirection::Descending,
+            },
+        ],
+        filter: String::new(),
+    };
+    let page = driver.table_data(&query).await.unwrap();
+    let ids: Vec<String> = page
+        .data
+        .rows
+        .iter()
+        .map(|r| match &r[0] {
+            Value::Text(t) => t.to_string(),
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(ids, ["3", "4", "1", "2"]);
+    go(vec!["DELETE FROM pets WHERE id IN (3, 4)".into()])
         .await
         .unwrap();
 
