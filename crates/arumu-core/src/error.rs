@@ -14,6 +14,9 @@ pub enum Error {
     Connection(String),
     #[error("{0}")]
     Invalid(String),
+    /// A statement or a connection took longer than the limit, in seconds.
+    #[error("it took more than {0} s and was stopped")]
+    Timeout(u64),
     #[error(transparent)]
     Io(#[from] std::io::Error),
     #[error(transparent)]

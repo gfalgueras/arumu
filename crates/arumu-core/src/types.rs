@@ -7,6 +7,12 @@ pub struct ConnectionConfig {
     pub user: String,
     pub password: String,
     pub database: Option<String>,
+    /// Seconds to wait for the server when connecting; zero for the usual ten.
+    pub connect_timeout: u64,
+    /// Seconds a statement may take before it is stopped; zero for no limit.
+    pub query_timeout: u64,
+    /// Statements run on each connection as it opens.
+    pub startup: String,
 }
 
 /// One cell. Text is whatever the server sends over the text protocol, so dates

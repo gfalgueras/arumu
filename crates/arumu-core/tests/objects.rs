@@ -677,3 +677,116 @@ async fn survives_a_closed_connection(engine: &str, variable: &str) {
 async fn postgres_survives_a_closed_connection() {
     survives_a_closed_connection("postgres", "ARUMU_TEST_PG").await;
 }
+
+fn config_of(variable: &str) -> Option<ConnectionConfig> {
+    let spec = std::env::var(variable).ok()?;
+    let [host, port, user, password]: [&str; 4] =
+        spec.splitn(4, ':').collect::<Vec<_>>().try_into().ok()?;
+    Some(ConnectionConfig {
+        host: host.into(),
+        port: port.parse().ok()?,
+        user: user.into(),
+        password: password.into(),
+        ..Default::default()
+    })
+}
+
+/// The first cell of what `sql` answers.
+async fn first_cell(driver: &Connection, sql: &str) -> Result<String> {
+    let runs = driver
+        .execute(None, &[sql.to_owned()], &Default::default())
+        .await?;
+    match runs.into_iter().next().unwrap().outcome?.first() {
+        Some(QueryOutput::Rows(rows)) => match &rows.rows[0][0] {
+            Value::Text(text) => Ok(text.to_string()),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+/// A startup script runs on each connection that opens, and a statement past the limit stops.
+async fn limits(engine: &str, config: ConnectionConfig, startup: &str, read: &str, slow: &str) {
+    let config = ConnectionConfig {
+        startup: startup.into(),
+        query_timeout: 1,
+        ..config
+    };
+    let driver = connect(engine, config).await.unwrap();
+    assert_eq!(first_cell(&driver, read).await.unwrap(), "41");
+
+    let started = std::time::Instant::now();
+    let error = first_cell(&driver, slow).await.unwrap_err();
+    assert!(matches!(error, Error::Timeout(1)), "{error:?}");
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    // What comes after still works.
+    assert_eq!(first_cell(&driver, read).await.unwrap(), "41");
+
+    // A startup script that fails keeps the connection from opening.
+    let broken = ConnectionConfig {
+        startup: "THIS IS NOT SQL".into(),
+        ..config_for_failure(engine)
+    };
+    assert!(connect(engine, broken).await.is_err());
+}
+
+fn config_for_failure(engine: &str) -> ConnectionConfig {
+    match engine {
+        "mysql" => config_of("ARUMU_TEST_MYSQL"),
+        "postgres" => config_of("ARUMU_TEST_PG"),
+        _ => {
+            let path =
+                std::env::temp_dir().join(format!("arumu-limits-{}.sqlite", std::process::id()));
+            Some(ConnectionConfig {
+                file_path: path.to_string_lossy().into_owned(),
+                ..Default::default()
+            })
+        }
+    }
+    .unwrap()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_limits() {
+    let config = config_for_failure("sqlite");
+    limits(
+        "sqlite",
+        config,
+        "CREATE TEMP TABLE marked AS SELECT 41 AS x",
+        "SELECT x FROM marked",
+        "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT count(*) FROM c",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_limits() {
+    let Some(config) = config_of("ARUMU_TEST_MYSQL") else {
+        eprintln!("skipped: ARUMU_TEST_MYSQL is not set");
+        return;
+    };
+    limits(
+        "mysql",
+        config,
+        "SET @arumu_mark = 41",
+        "SELECT @arumu_mark",
+        "SELECT SLEEP(10)",
+    )
+    .await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_limits() {
+    let Some(config) = config_of("ARUMU_TEST_PG") else {
+        eprintln!("skipped: ARUMU_TEST_PG is not set");
+        return;
+    };
+    limits(
+        "postgres",
+        config,
+        "SET arumu.mark = '41'",
+        "SELECT current_setting('arumu.mark')",
+        "SELECT pg_sleep(10)",
+    )
+    .await;
+}

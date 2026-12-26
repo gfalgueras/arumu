@@ -14,6 +14,7 @@ async fn driver() -> Option<MySqlDriver> {
         user: parts.next()?.into(),
         password: parts.next()?.into(),
         database: None,
+        ..Default::default()
     };
     Some(MySqlDriver::connect(config).await.expect("test server"))
 }

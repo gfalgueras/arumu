@@ -7,7 +7,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, InputState};
+use gpui_component::input::{Input, InputState, Textarea, TextareaState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
 use crate::tr;
@@ -65,6 +65,9 @@ pub struct ConnectionForm {
     /// Index in [`CONNECTION_COLORS`], or none.
     color: Option<usize>,
     on_start: bool,
+    connect_timeout: Entity<InputState>,
+    query_timeout: Entity<InputState>,
+    startup: Entity<TextareaState>,
     pub message: Option<SharedString>,
 }
 
@@ -119,6 +122,13 @@ impl ConnectionForm {
             .and_then(|c| c.color())
             .and_then(|c| CONNECTION_COLORS.iter().position(|k| *k == c));
         let on_start = original.as_ref().is_some_and(|c| c.connects_on_start());
+        let seconds = |value: Option<u64>| value.map(|s| s.to_string()).unwrap_or_default();
+        let connect_timeout = input(seconds(config.connect_timeout), cx);
+        let query_timeout = input(seconds(config.query_timeout), cx);
+        let startup = {
+            let script = config.startup_script.clone().unwrap_or_default();
+            cx.new(|cx| TextareaState::new(window, cx).rows(3).default_value(script))
+        };
         let placeholder = if original.is_some() {
             tr("conn.password_keep")
         } else {
@@ -144,6 +154,9 @@ impl ConnectionForm {
             comment,
             color,
             on_start,
+            connect_timeout,
+            query_timeout,
+            startup,
             message,
         }
     }
@@ -197,6 +210,22 @@ impl ConnectionForm {
             }
         })
         .detach();
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_limits(
+        &mut self,
+        query_timeout: &str,
+        startup: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let query_timeout = query_timeout.to_owned();
+        self.query_timeout
+            .update(cx, |input, cx| input.set_value(query_timeout, window, cx));
+        let startup = startup.to_owned();
+        self.startup
+            .update(cx, |input, cx| input.set_value(startup, window, cx));
     }
 
     #[cfg(test)]
@@ -268,6 +297,21 @@ impl ConnectionForm {
         }
         connection.name = name;
         connection.set_asks_password(!file && self.ask_password);
+        // Seconds, or nothing for the default; anything else is a mistake.
+        let seconds = |input: &Entity<InputState>| match text(input).as_str() {
+            "" => Some(None),
+            typed => typed.parse::<u64>().ok().map(Some),
+        };
+        let (Some(connect_timeout), Some(query_timeout)) =
+            (seconds(&self.connect_timeout), seconds(&self.query_timeout))
+        else {
+            self.message = Some(tr("conn.invalid_seconds"));
+            cx.notify();
+            return;
+        };
+        connection.config.connect_timeout = connect_timeout.filter(|_| !file);
+        connection.config.query_timeout = query_timeout;
+        connection.config.startup_script = filled(self.startup.read(cx).value().trim().to_owned());
         connection.set_comment(&text(&self.comment));
         connection.set_color(self.color.map(|i| CONNECTION_COLORS[i]));
         connection.set_connects_on_start(self.on_start);
@@ -356,6 +400,19 @@ impl Render for ConnectionForm {
             .child(field("conn.name", &self.name))
             .child(fields)
             .child(field("conn.comment", &self.comment))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .children(
+                        (ENGINES[self.engine].port != 0)
+                            .then(|| field("conn.connect_timeout", &self.connect_timeout).flex_1()),
+                    )
+                    .child(field("conn.query_timeout", &self.query_timeout).flex_1()),
+            )
+            .child(crate::structure_forms::field(
+                "conn.startup",
+                Textarea::new(&self.startup),
+            ))
             .child(
                 v_flex()
                     .gap_1()

@@ -217,6 +217,15 @@ pub struct SavedConfig {
     /// The database file of an SQLite connection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_path: Option<String>,
+    /// Seconds to wait for the server when connecting.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub connect_timeout: Option<u64>,
+    /// Seconds a statement may take.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub query_timeout: Option<u64>,
+    /// Statements run when a connection opens.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub startup_script: Option<String>,
     /// Comma-separated database names to hide from the sidebar.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_filter: Option<String>,
@@ -309,6 +318,9 @@ impl SavedConnection {
             user: self.config.user.clone(),
             password,
             database: self.config.database.clone().filter(|d| !d.is_empty()),
+            connect_timeout: self.config.connect_timeout.unwrap_or(0),
+            query_timeout: self.config.query_timeout.unwrap_or(0),
+            startup: self.config.startup_script.clone().unwrap_or_default(),
             // The Electron app fell back to the host field.
             file_path: self
                 .config

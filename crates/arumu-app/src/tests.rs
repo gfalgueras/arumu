@@ -1084,6 +1084,7 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
             form.pick_engine(2, window, cx);
             form.fill_file("local", &file.to_string_lossy(), window, cx);
             form.mark("scratch", 4, true, window, cx);
+            form.set_limits("7", "PRAGMA cache_size = 2000", window, cx);
             form.submit(cx);
         })
     });
@@ -1100,6 +1101,11 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
             saved[0].connects_on_start()
         ),
         (Some("scratch"), Some("blue"), true)
+    );
+    assert_eq!(saved[0].config.query_timeout, Some(7));
+    assert_eq!(
+        saved[0].config.startup_script.as_deref(),
+        Some("PRAGMA cache_size = 2000")
     );
     // A connection that connects on start opens when the application restores its session.
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));

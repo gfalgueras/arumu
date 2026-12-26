@@ -11,7 +11,7 @@ use mysql_async::consts::ColumnType;
 use mysql_async::prelude::Queryable;
 use mysql_async::{Column, Conn, OptsBuilder, Params, Pool, PoolConstraints, PoolOpts, Row};
 
-use crate::admin::Cancellation;
+use crate::admin::{Admin as _, Cancellation};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
     CancelHandle, ColumnInfo, ConnectionConfig, Dialect, Driver, Error, QueryOutput, Result,
@@ -53,7 +53,11 @@ impl MySqlDriver {
                 .or_insert_with(|| self.new_pool(database))
                 .clone()
         };
-        Ok(pool.get_conn().await?)
+        let seconds = match self.config.connect_timeout {
+            0 => crate::timeout::CONNECT_SECONDS,
+            seconds => seconds,
+        };
+        crate::timeout::within(seconds, async { Ok(pool.get_conn().await?) }).await
     }
 
     fn new_pool(&self, database: Option<&str>) -> Pool {
@@ -67,6 +71,10 @@ impl MySqlDriver {
             .db_name(database)
             // The host name the user typed must not be swapped for a Unix socket.
             .prefer_socket(false)
+            .init(crate::timeout::startup_statements(
+                &c.startup,
+                Syntax::MySql,
+            ))
             .pool_opts(PoolOpts::default().with_constraints(constraints));
         Pool::new(opts)
     }
@@ -214,7 +222,16 @@ impl Driver for MySqlDriver {
         for sql in statements {
             let started = Instant::now();
             let mut outputs = Vec::new();
-            let outcome = run(&mut conn, sql, &mut outputs).await.map(|()| outputs);
+            let outcome = crate::timeout::within(
+                self.config.query_timeout,
+                run(&mut conn, sql, &mut outputs),
+            )
+            .await
+            .map(|()| outputs);
+            if matches!(outcome, Err(Error::Timeout(_))) {
+                // The server goes on with it unless told otherwise.
+                let _ = self.cancel(cancel).await;
+            }
             let duration = started.elapsed();
             log::record(sql, duration, outcome.as_ref().err().map(Error::to_string));
             let failed = outcome.is_err();

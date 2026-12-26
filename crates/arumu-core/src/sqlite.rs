@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use async_trait::async_trait;
@@ -22,12 +23,52 @@ const MAIN: &str = "main";
 
 pub struct SqliteDriver {
     path: PathBuf,
+    /// Statements run on each connection as it opens.
+    startup: String,
+    /// Seconds a statement may take; zero for no limit.
+    query_timeout: u64,
 }
 
-fn open(path: &PathBuf) -> Result<Connection> {
+/// When the statement running began, for the watcher that stops one that takes too long.
+#[derive(Default)]
+struct Clock {
+    began: std::sync::Mutex<Option<Instant>>,
+    /// Set by the watcher when it interrupted the statement running.
+    interrupted: std::sync::atomic::AtomicBool,
+    finished: std::sync::atomic::AtomicBool,
+}
+
+impl Clock {
+    fn start(&self) {
+        self.interrupted.store(false, Ordering::Relaxed);
+        *self.began.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    }
+
+    /// Ends the statement; whether the watcher had interrupted it.
+    fn stop(&self) -> bool {
+        *self.began.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.interrupted.load(Ordering::Relaxed)
+    }
+
+    /// Whether the statement has run for more than `limit` seconds, which is then noted.
+    fn overdue(&self, limit: u64) -> bool {
+        let began = *self.began.lock().unwrap_or_else(|e| e.into_inner());
+        let over = began.is_some_and(|b| b.elapsed() > Duration::from_secs(limit));
+        if over {
+            self.interrupted.store(true, Ordering::Relaxed);
+            *self.began.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        over
+    }
+}
+
+fn open(path: &PathBuf, startup: &str) -> Result<Connection> {
     let conn = Connection::open(path)?;
     conn.busy_timeout(Duration::from_secs(5))?;
     conn.pragma_update(None, "foreign_keys", true)?;
+    if !startup.trim().is_empty() {
+        conn.execute_batch(startup)?;
+    }
     Ok(conn)
 }
 
@@ -126,6 +167,8 @@ impl SqliteDriver {
         }
         let driver = SqliteDriver {
             path: config.file_path.into(),
+            startup: config.startup,
+            query_timeout: config.query_timeout,
         };
         // Fails on a file that is not a database.
         driver
@@ -138,8 +181,8 @@ impl SqliteDriver {
         &self,
         work: impl FnOnce(&Connection) -> Result<T> + Send + 'static,
     ) -> Result<T> {
-        let path = self.path.clone();
-        tokio::task::spawn_blocking(move || work(&open(&path)?))
+        let (path, startup) = (self.path.clone(), self.startup.clone());
+        tokio::task::spawn_blocking(move || work(&open(&path, &startup)?))
             .await
             .map_err(|e| Error::Database(e.to_string()))?
     }
@@ -262,21 +305,45 @@ impl Driver for SqliteDriver {
         statements: &[String],
         cancel: &CancelHandle,
     ) -> Result<Vec<StatementRun>> {
-        let path = self.path.clone();
-        let conn = tokio::task::spawn_blocking(move || open(&path))
+        let (path, startup) = (self.path.clone(), self.startup.clone());
+        let conn = tokio::task::spawn_blocking(move || open(&path, &startup))
             .await
             .map_err(|e| Error::Database(e.to_string()))??;
-        let interrupt = conn.get_interrupt_handle();
+        let interrupt = Arc::new(conn.get_interrupt_handle());
+        let stopper = interrupt.clone();
         cancel.set(Some(Cancellation::Interrupt(Arc::new(move || {
-            interrupt.interrupt()
+            stopper.interrupt()
         }))));
         let statements = statements.to_vec();
         let progress = cancel.progress();
+        // A statement that runs past the limit is interrupted from here, as the thread that runs
+        // it cannot look at the clock.
+        let limit = self.query_timeout;
+        let clock = Arc::new(Clock::default());
+        let watcher = (limit > 0).then(|| {
+            let (clock, interrupt) = (clock.clone(), interrupt.clone());
+            tokio::spawn(async move {
+                loop {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                    if clock.finished.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if clock.overdue(limit) {
+                        interrupt.interrupt();
+                    }
+                }
+            })
+        });
+        let timing = clock.clone();
         let runs = tokio::task::spawn_blocking(move || {
             let mut runs = Vec::new();
             for sql in &statements {
                 let started = Instant::now();
-                let outcome = run_one(&conn, sql, &[]).map(|output| vec![output]);
+                timing.start();
+                let mut outcome = run_one(&conn, sql, &[]).map(|output| vec![output]);
+                if timing.stop() && outcome.is_err() {
+                    outcome = Err(Error::Timeout(limit));
+                }
                 let duration = started.elapsed();
                 log::record(sql, duration, outcome.as_ref().err().map(Error::to_string));
                 let failed = outcome.is_err();
@@ -290,6 +357,10 @@ impl Driver for SqliteDriver {
         })
         .await
         .map_err(|e| Error::Database(e.to_string()));
+        clock.finished.store(true, Ordering::Relaxed);
+        if let Some(watcher) = watcher {
+            watcher.abort();
+        }
         cancel.set(None);
         runs
     }

@@ -165,11 +165,19 @@ impl PostgresDriver {
             .password(&c.password)
             .dbname(database)
             .application_name("arumu")
-            .connect_timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(match c.connect_timeout {
+                0 => crate::timeout::CONNECT_SECONDS,
+                seconds => seconds,
+            }))
+            .keepalives(true)
+            .keepalives_idle(Duration::from_secs(60))
             .connect(NoTls)
             .await?;
         // Ends when the client is dropped.
         tokio::spawn(connection);
+        for statement in crate::timeout::startup_statements(&c.startup, Syntax::Postgres) {
+            client.simple_query(&statement).await?;
+        }
         Ok(client)
     }
 
@@ -499,7 +507,11 @@ impl Driver for PostgresDriver {
         let mut runs = Vec::new();
         for sql in statements {
             let started = Instant::now();
-            let outcome = outputs(&client, sql).await;
+            let outcome =
+                crate::timeout::within(self.config.query_timeout, outputs(&client, sql)).await;
+            if matches!(outcome, Err(Error::Timeout(_))) {
+                let _ = self.cancel(cancel).await;
+            }
             let duration = started.elapsed();
             log::record(sql, duration, outcome.as_ref().err().map(Error::to_string));
             let failed = outcome.is_err();

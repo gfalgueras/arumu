@@ -287,3 +287,7 @@ conn.color_green: { en: Green, es: Verde, ca: Verd, fr: Vert }
 conn.color_blue: { en: Blue, es: Azul, ca: Blau, fr: Bleu }
 conn.color_purple: { en: Purple, es: Morado, ca: Lila, fr: Violet }
 conn.on_start: { en: Connect when the application starts, es: Conectar al iniciar la aplicación, ca: Connecta en iniciar l’aplicació, fr: Se connecter au démarrage de l’application }
+conn.invalid_seconds: { en: "The timeouts are a number of seconds, or empty.", es: "Los tiempos límite son un número de segundos, o vacío.", ca: "Els temps límit són un nombre de segons, o buit.", fr: "Les délais sont un nombre de secondes, ou vides." }
+conn.connect_timeout: { en: Connection timeout (s), es: Tiempo límite de conexión (s), ca: Temps límit de connexió (s), fr: Délai de connexion (s) }
+conn.query_timeout: { en: "Query timeout (s, empty for none)", es: "Tiempo límite de consulta (s, vacío = sin límite)", ca: "Temps límit de consulta (s, buit = sense límit)", fr: "Délai de requête (s, vide = sans limite)" }
+conn.startup: { en: Startup script (runs when a connection opens), es: Script de inicio (se ejecuta al abrir una conexión), ca: Script d’inici (s’executa en obrir una connexió), fr: Script de démarrage (exécuté à l’ouverture d’une connexion) }
