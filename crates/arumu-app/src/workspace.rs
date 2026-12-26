@@ -107,6 +107,8 @@ pub struct Workspace {
     form_subscription: Option<Subscription>,
     /// The form to create a database last opened.
     pub(crate) new_database: Option<Entity<crate::object_forms::DatabaseForm>>,
+    /// The form to rename or copy a table last opened.
+    pub(crate) table_name: Option<Entity<crate::object_forms::TableNameForm>>,
     settings_subscription: Option<Subscription>,
 }
 
@@ -222,6 +224,7 @@ impl Workspace {
             form: None,
             form_subscription: None,
             new_database: None,
+            table_name: None,
             settings_subscription: None,
         };
         this.rebuild(cx);

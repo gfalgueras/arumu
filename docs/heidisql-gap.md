@@ -11,10 +11,10 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] A3. Create database (name, character set, collation)
 - [x] A4. Drop database
 - [ ] A5. Alter database (character set, collation)
-- [ ] A6. Drop table(s), with confirmation
-- [ ] A7. Truncate table (HeidiSQL: "Empty table")
-- [ ] A8. Rename table
-- [ ] A9. Duplicate table (structure only, or with data)
+- [x] A6. Drop table(s), with confirmation
+- [x] A7. Truncate table (HeidiSQL: "Empty table")
+- [x] A8. Rename table
+- [x] A9. Duplicate table (structure only, or with data)
 - [ ] A10. Create new table
 - [ ] A11. Views in the tree: list, open data, show CREATE, drop
 - [ ] A12. Stored procedures and functions in the tree: list, show CREATE, drop

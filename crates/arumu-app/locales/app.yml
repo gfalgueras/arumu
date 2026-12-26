@@ -180,3 +180,9 @@ tree.drop_database: { en: Drop database, es: Eliminar base de datos, ca: Elimina
 tree.drop: { en: Drop, es: Eliminar, ca: Eliminar, fr: Supprimer }
 tree.done: { en: Done, es: Hecho, ca: Fet, fr: Fait }
 db.collation: { en: Collation, es: Cotejamiento, ca: Cotejament, fr: Interclassement }
+tree.rename_table: { en: Rename table…, es: Renombrar tabla…, ca: Canviar el nom de la taula…, fr: Renommer la table… }
+tree.duplicate_table: { en: Duplicate table…, es: Duplicar tabla…, ca: Duplicar la taula…, fr: Dupliquer la table… }
+tree.truncate_table: { en: Empty table, es: Vaciar tabla, ca: Buidar la taula, fr: Vider la table }
+tree.drop_table: { en: Drop table, es: Eliminar tabla, ca: Eliminar la taula, fr: Supprimer la table }
+tree.truncate: { en: Empty, es: Vaciar, ca: Buidar, fr: Vider }
+tree.copy_data: { en: Copy the rows too, es: Copiar también las filas, ca: Copiar també les files, fr: Copier aussi les lignes }

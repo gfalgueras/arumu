@@ -53,6 +53,98 @@ async fn databases(driver: &Connection) {
     assert!(!driver.databases().await.unwrap().contains(&name.to_owned()));
 }
 
+/// Copies, renames, empties and drops tables of `db`, which must be empty of tables.
+async fn tables(driver: &Connection, db: &str) {
+    let go = |statements: Vec<String>| run(driver, Some(db), statements);
+    let names = || async {
+        let mut names: Vec<String> = driver
+            .tables(db)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        names.sort();
+        names
+    };
+    let count = |table: &str| {
+        let sql = format!("SELECT count(*) FROM {}", driver.escape_identifier(table));
+        let driver = driver.clone();
+        async move {
+            let runs = driver
+                .execute(Some(db), &[sql], &CancelHandle::default())
+                .await
+                .unwrap();
+            match &runs[0].outcome {
+                Ok(outputs) => match &outputs[0] {
+                    QueryOutput::Rows(rows) => match &rows.rows[0][0] {
+                        Value::Text(n) => n.parse::<u64>().unwrap(),
+                        other => panic!("{other:?}"),
+                    },
+                    other => panic!("{other:?}"),
+                },
+                Err(error) => panic!("{error}"),
+            }
+        }
+    };
+    go(vec![
+        "CREATE TABLE pets (id INTEGER PRIMARY KEY, name VARCHAR(20) NOT NULL)".into(),
+        "INSERT INTO pets VALUES (1, 'rex'), (2, 'tom')".into(),
+    ])
+    .await
+    .unwrap();
+
+    // A copy of the structure alone, and one with the rows.
+    let create = driver.create_statement(db, "pets").await.unwrap();
+    let sql = driver
+        .copy_table_sql(db, "pets", "pets_bare", false, &create)
+        .unwrap();
+    go(sql).await.unwrap();
+    let sql = driver
+        .copy_table_sql(db, "pets", "pets_full", true, &create)
+        .unwrap();
+    go(sql).await.unwrap();
+    assert_eq!(names().await, ["pets", "pets_bare", "pets_full"]);
+    assert_eq!(count("pets_bare").await, 0);
+    assert_eq!(count("pets_full").await, 2);
+    // The copy keeps the key and the columns.
+    let columns = driver.columns(db, "pets_full").await.unwrap();
+    assert!(
+        columns[0].primary_key && !columns[1].nullable,
+        "{columns:?}"
+    );
+    // A name that is taken is the server's to refuse.
+    assert!(
+        go(driver
+            .copy_table_sql(db, "pets", "pets_full", false, &create)
+            .unwrap())
+        .await
+        .is_err()
+    );
+
+    // Renamed, then emptied, then dropped.
+    go(vec![
+        driver.rename_table_sql(db, "pets_bare", "strays").unwrap(),
+    ])
+    .await
+    .unwrap();
+    assert_eq!(names().await, ["pets", "pets_full", "strays"]);
+    go(driver.truncate_table_sql(db, "pets_full").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(count("pets_full").await, 0);
+    assert_eq!(count("pets").await, 2);
+    for table in ["pets", "pets_full", "strays"] {
+        go(vec![driver.drop_table_sql(db, table).unwrap()])
+            .await
+            .unwrap();
+    }
+    assert!(names().await.is_empty());
+
+    assert!(driver.rename_table_sql(db, "a", " ").is_err());
+    assert!(driver.drop_table_sql(db, "").is_err());
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn sqlite_has_no_databases_to_manage() {
     let path = std::env::temp_dir().join(format!("arumu-objects-{}.sqlite", std::process::id()));
@@ -65,6 +157,7 @@ async fn sqlite_has_no_databases_to_manage() {
     assert!(!driver.can_manage_databases());
     assert!(driver.create_database_sql("x", None, None).is_err());
     assert!(driver.drop_database_sql("x").is_err());
+    tables(&driver, "main").await;
     std::fs::remove_file(path).unwrap();
 }
 
@@ -75,6 +168,20 @@ async fn postgres_databases() {
         return;
     };
     databases(&driver).await;
+    // A database of its own, so that the tables made here do not meet others.
+    let db = "arumu_objects_tables";
+    let _ = run(&driver, None, vec![driver.drop_database_sql(db).unwrap()]).await;
+    run(
+        &driver,
+        None,
+        vec![driver.create_database_sql(db, None, None).unwrap()],
+    )
+    .await
+    .unwrap();
+    tables(&driver, db).await;
+    run(&driver, None, vec![driver.drop_database_sql(db).unwrap()])
+        .await
+        .unwrap();
     let sql = driver
         .create_database_sql("arumu_enc", Some("UTF8"), None)
         .unwrap();
@@ -88,6 +195,19 @@ async fn mysql_databases() {
         return;
     };
     databases(&driver).await;
+    let db = "arumu_objects_tables";
+    let _ = run(&driver, None, vec![driver.drop_database_sql(db).unwrap()]).await;
+    run(
+        &driver,
+        None,
+        vec![driver.create_database_sql(db, None, None).unwrap()],
+    )
+    .await
+    .unwrap();
+    tables(&driver, db).await;
+    run(&driver, None, vec![driver.drop_database_sql(db).unwrap()])
+        .await
+        .unwrap();
 
     // Collations come with their character set, one of them the default.
     let collations = driver.collations().await.unwrap();

@@ -6,7 +6,7 @@ use gpui_component::WindowExt as _;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 
-use crate::object_forms::{DatabaseForm, Run};
+use crate::object_forms::{DatabaseForm, Run, TableName, TableNameForm};
 use crate::sidebar::Node;
 use crate::ui::{confirm, notify_error};
 use crate::workspace::{View, Workspace};
@@ -25,6 +25,10 @@ pub(crate) enum TreeAction {
     CopyCreate,
     CreateDatabase,
     DropDatabase,
+    RenameTable,
+    DuplicateTable,
+    TruncateTable,
+    DropTable,
 }
 
 impl TreeAction {
@@ -40,6 +44,10 @@ impl TreeAction {
             TreeAction::CopyCreate => "tree.copy_create",
             TreeAction::CreateDatabase => "tree.create_database",
             TreeAction::DropDatabase => "tree.drop_database",
+            TreeAction::RenameTable => "tree.rename_table",
+            TreeAction::DuplicateTable => "tree.duplicate_table",
+            TreeAction::TruncateTable => "tree.truncate_table",
+            TreeAction::DropTable => "tree.drop_table",
         })
     }
 }
@@ -67,6 +75,8 @@ pub(crate) fn actions(node: &Node, manage: bool) -> Vec<Vec<TreeAction>> {
         Node::Table { .. } => vec![
             vec![OpenData, OpenStructure],
             vec![CopyName, CopyCreate],
+            vec![RenameTable, DuplicateTable],
+            vec![TruncateTable, DropTable],
             vec![Refresh],
         ],
     }
@@ -159,6 +169,24 @@ impl Workspace {
                     connection, name, ..
                 },
             ) => self.drop_database(connection, name, window, cx),
+            (
+                TreeAction::RenameTable | TreeAction::DuplicateTable,
+                Node::Table {
+                    connection,
+                    database,
+                    name,
+                    ..
+                },
+            ) => self.name_table(connection, database, name, action, window, cx),
+            (
+                TreeAction::TruncateTable | TreeAction::DropTable,
+                Node::Table {
+                    connection,
+                    database,
+                    name,
+                    ..
+                },
+            ) => self.empty_or_drop(connection, database, name, action, window, cx),
             (TreeAction::CopyName, Node::Database { name, .. }) => {
                 self.copy(name.clone(), window, cx)
             }
@@ -270,6 +298,147 @@ impl Workspace {
                 });
             },
         );
+    }
+
+    /// Asks for the new name of a table, to rename it or to copy it.
+    fn name_table(
+        &mut self,
+        connection: &str,
+        database: &str,
+        table: &str,
+        action: TreeAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let (driver, connection) = (session.driver.clone(), connection.to_owned());
+        let (database, table) = (database.to_owned(), table.to_owned());
+        let mode = if action == TreeAction::RenameTable {
+            TableName::Rename
+        } else {
+            TableName::Duplicate
+        };
+        // The form of the last time is no longer the one to fill in.
+        self.table_name = None;
+        let reading = driver.clone();
+        let (read_database, read_table) = (database.clone(), table.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            // The definition is only needed to copy a table, and a failure shows up then.
+            let create_sql =
+                backend::run(
+                    async move { reading.create_statement(&read_database, &read_table).await },
+                )
+                .await
+                .unwrap_or_default();
+            let _ = this.update_in(cx, |this, window, cx| {
+                let (database_name, table_name) = (database.clone(), table.clone());
+                let form = cx.new(|cx| {
+                    TableNameForm::new(mode, driver, database, table, create_sql, window, cx)
+                });
+                cx.subscribe_in(
+                    &form,
+                    window,
+                    move |this, _, run: &Run, window, cx| match &run.0 {
+                        Ok(statements) => {
+                            window.close_dialog(cx);
+                            if mode == TableName::Rename {
+                                this.forget_table(&connection, &database_name, &table_name, cx);
+                            }
+                            let database = Some(database_name.clone());
+                            this.run_script(&connection, database, statements.clone(), window, cx);
+                        }
+                        Err(error) => notify_error(window, cx, error.to_string()),
+                    },
+                )
+                .detach();
+                this.table_name = Some(form.clone());
+                let title = tr(if mode == TableName::Rename {
+                    "tree.rename_table"
+                } else {
+                    "tree.duplicate_table"
+                });
+                window.open_dialog(cx, move |dialog, _, _| {
+                    dialog.title(title.clone()).w(px(480.)).child(form.clone())
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Asks, showing the statements, and empties or drops a table.
+    fn empty_or_drop(
+        &mut self,
+        connection: &str,
+        database: &str,
+        table: &str,
+        action: TreeAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let built = if action == TreeAction::DropTable {
+            session
+                .driver
+                .drop_table_sql(database, table)
+                .map(|sql| vec![sql])
+        } else {
+            session.driver.truncate_table_sql(database, table)
+        };
+        let statements = match built {
+            Ok(statements) => statements,
+            Err(error) => return notify_error(window, cx, error),
+        };
+        let (workspace, connection) = (cx.weak_entity(), connection.to_owned());
+        let (database, table) = (database.to_owned(), table.to_owned());
+        let (title, accept) = if action == TreeAction::DropTable {
+            ("tree.drop_table", "tree.drop")
+        } else {
+            ("tree.truncate_table", "tree.truncate")
+        };
+        confirm(
+            window,
+            cx,
+            tr(title),
+            Some(statements.join(";\n").into()),
+            tr(accept),
+            move |window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    if action == TreeAction::DropTable {
+                        this.forget_table(&connection, &database, &table, cx);
+                    }
+                    let database = Some(database.clone());
+                    this.run_script(&connection, database, statements.clone(), window, cx)
+                });
+            },
+        );
+    }
+
+    /// Stops showing a table that is going away or changing its name.
+    fn forget_table(
+        &mut self,
+        connection: &str,
+        database: &str,
+        table: &str,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let driver = session.driver.clone();
+        let shown = self
+            .selected
+            .as_ref()
+            .is_some_and(|s| s.0 == connection && s.1 == database && *s.2 == *table);
+        if shown {
+            self.data.update(cx, |data, cx| data.close(&driver, cx));
+            self.structure
+                .update(cx, |view, cx| view.close(&driver, cx));
+            self.selected = None;
+        }
     }
 
     /// Stops showing what belongs to a database that is going away.

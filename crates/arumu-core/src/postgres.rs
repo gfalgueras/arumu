@@ -21,7 +21,7 @@ use crate::{
     SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
 };
 
-const SCHEMA: &str = "public";
+pub(crate) const SCHEMA: &str = "public";
 const DEFAULT_DATABASE: &str = "postgres";
 const INSERT_PARAMETERS: usize = 1000;
 

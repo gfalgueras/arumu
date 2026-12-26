@@ -906,6 +906,121 @@ impl Render for Striped {
 }
 
 /// The stripes reach the bottom without waiting for an unrelated redraw.
+/// How many rows a table has, asked of the server directly.
+fn count_rows(cx: &mut VisualTestContext, driver: &Connection, table: &str) -> u64 {
+    let (driver, sql) = (driver.clone(), format!("SELECT count(*) FROM {table}"));
+    let result =
+        crate::backend::run(
+            async move { driver.execute(None, &[sql], &CancelHandle::default()).await },
+        );
+    let runs = cx.foreground_executor().block_test(result).unwrap();
+    match &runs[0].outcome {
+        Ok(outputs) => match &outputs[0] {
+            arumu_core::QueryOutput::Rows(rows) => match &rows.rows[0][0] {
+                Value::Text(n) => n.parse().unwrap(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        },
+        Err(error) => panic!("{error}"),
+    }
+}
+
+#[gpui::test]
+fn copy_rename_empty_and_drop_tables_from_the_tree(cx: &mut TestAppContext) {
+    let Some(app) = start(cx, "arumu_ui_tables") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let (name, db, driver) = (app.name.clone(), app.db.clone(), app.driver.clone());
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.toggle_database(name.clone(), db.clone(), window, cx)
+        })
+    });
+    let tables = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.read(|cx| {
+            workspace.read(cx).sessions[&name]
+                .tables
+                .get(&db)
+                .map(|t| t.iter().map(|(n, _)| n.to_string()).collect())
+                .unwrap_or_default()
+        })
+    };
+    wait(cx, "the tables", |cx| tables(cx) == ["people"]);
+    let line = |table: &str| Node::Table {
+        connection: name.clone(),
+        database: db.clone(),
+        name: table.to_owned().into(),
+        size: 0,
+    };
+    let accept = |cx: &mut VisualTestContext| {
+        cx.run_until_parked();
+        let accept = cx.debug_bounds("accept").expect("the question is asked");
+        cx.simulate_click(accept.center(), Modifiers::default());
+    };
+
+    // A copy with its rows, through the form.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&line("people"), TreeAction::DuplicateTable, window, cx)
+        })
+    });
+    wait(cx, "the form", |cx| {
+        cx.read(|cx| workspace.read(cx).table_name.is_some())
+    });
+    let form = cx.read(|cx| workspace.read(cx).table_name.clone().unwrap());
+    cx.update(|window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_name("people_copy", window, cx);
+            form.submit(cx);
+        })
+    });
+    wait(cx, "the copy", |cx| tables(cx) == ["people", "people_copy"]);
+    assert_eq!(count_rows(cx, &driver, &format!("{db}.people_copy")), 3);
+
+    // Renamed.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&line("people_copy"), TreeAction::RenameTable, window, cx)
+        })
+    });
+    wait(cx, "the form", |cx| {
+        cx.read(|cx| workspace.read(cx).table_name.is_some())
+    });
+    let form = cx.read(|cx| workspace.read(cx).table_name.clone().unwrap());
+    cx.update(|window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_name("pets", window, cx);
+            form.submit(cx);
+        })
+    });
+    wait(cx, "the new name", |cx| tables(cx) == ["people", "pets"]);
+
+    // Emptied after asking.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&line("pets"), TreeAction::TruncateTable, window, cx)
+        })
+    });
+    accept(cx);
+    let (server, table) = (driver.clone(), format!("{db}.pets"));
+    wait(cx, "the table to empty", |cx| {
+        count_rows(cx, &server, &table) == 0
+    });
+    assert_eq!(count_rows(cx, &driver, &format!("{db}.people")), 3);
+
+    // And dropped after asking.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&line("pets"), TreeAction::DropTable, window, cx)
+        })
+    });
+    accept(cx);
+    wait(cx, "the table to go", |cx| tables(cx) == ["people"]);
+    app.finish();
+}
+
 #[gpui::test]
 fn create_and_drop_databases_from_the_tree(cx: &mut TestAppContext) {
     let Some(app) = start(cx, "arumu_ui_databases") else {

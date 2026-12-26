@@ -239,6 +239,27 @@ pub trait Admin: Dialect + Send + Sync {
     fn drop_database_sql(&self, name: &str) -> Result<String> {
         objects::drop_database(self, name)
     }
+    fn drop_table_sql(&self, database: &str, table: &str) -> Result<String> {
+        objects::drop_table(self, database, table)
+    }
+    fn truncate_table_sql(&self, database: &str, table: &str) -> Result<Vec<String>> {
+        objects::truncate_table(self, database, table)
+    }
+    fn rename_table_sql(&self, database: &str, table: &str, new_name: &str) -> Result<String> {
+        objects::rename_table(self, database, table, new_name)
+    }
+    /// A copy of a table, with or without its rows. `create_sql` is what
+    /// [`Admin::create_statement`] says of the original, which SQLite needs to copy it.
+    fn copy_table_sql(
+        &self,
+        database: &str,
+        table: &str,
+        new_name: &str,
+        with_data: bool,
+        create_sql: &str,
+    ) -> Result<Vec<String>> {
+        objects::copy_table(self, database, table, new_name, with_data, create_sql)
+    }
     /// Returns what the server answered, one line per message.
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>>;
 }

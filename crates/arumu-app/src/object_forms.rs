@@ -5,6 +5,7 @@ use gpui::{
     Context, EventEmitter, IntoElement, ParentElement as _, Render, SharedString, Styled as _,
     Window,
 };
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::select::Select;
 use gpui_component::v_flex;
@@ -74,6 +75,96 @@ impl Render for DatabaseForm {
             .gap_3()
             .child(field("schema.name", Input::new(&self.name)))
             .children(collation)
+            .child(save_button(cx, Self::submit))
+    }
+}
+
+/// What a table's name form is for.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TableName {
+    Rename,
+    Duplicate,
+}
+
+/// The new name of a table, for renaming it or for a copy of it (which can take the rows too).
+pub struct TableNameForm {
+    mode: TableName,
+    driver: Connection,
+    database: String,
+    table: String,
+    /// What the engine says creates the table, which SQLite needs to copy it.
+    create_sql: String,
+    name: gpui::Entity<InputState>,
+    with_data: bool,
+}
+
+impl EventEmitter<Run> for TableNameForm {}
+
+impl TableNameForm {
+    pub fn new(
+        mode: TableName,
+        driver: Connection,
+        database: String,
+        table: String,
+        create_sql: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let suggestion = match mode {
+            TableName::Rename => table.clone(),
+            TableName::Duplicate => format!("{table}_copy"),
+        };
+        TableNameForm {
+            mode,
+            driver,
+            name: input(&suggestion, window, cx),
+            database,
+            table,
+            create_sql,
+            with_data: true,
+        }
+    }
+
+    pub(crate) fn submit(&mut self, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().trim().to_owned();
+        let built = match self.mode {
+            TableName::Rename => self
+                .driver
+                .rename_table_sql(&self.database, &self.table, &name)
+                .map(|sql| vec![sql]),
+            TableName::Duplicate => self.driver.copy_table_sql(
+                &self.database,
+                &self.table,
+                &name,
+                self.with_data,
+                &self.create_sql,
+            ),
+        };
+        cx.emit(Run(built));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.name
+            .update(cx, |input, cx| input.set_value(name.to_owned(), window, cx));
+    }
+}
+
+impl Render for TableNameForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let data = (self.mode == TableName::Duplicate).then(|| {
+            Checkbox::new("with-data")
+                .label(crate::tr("tree.copy_data"))
+                .checked(self.with_data)
+                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                    this.with_data = *checked;
+                    cx.notify();
+                }))
+        });
+        v_flex()
+            .gap_3()
+            .child(field("schema.name", Input::new(&self.name)))
+            .children(data)
             .child(save_button(cx, Self::submit))
     }
 }

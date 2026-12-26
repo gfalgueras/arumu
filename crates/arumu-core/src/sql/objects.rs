@@ -86,3 +86,160 @@ pub fn drop_database<D: Dialect + ?Sized>(dialect: &D, name: &str) -> Result<Str
         Syntax::Sqlite => no_databases(),
     }
 }
+
+/// The table as the statements of the engine name it: `db`.`table` on MySQL, in the one schema
+/// that PostgreSQL shows, and by itself on SQLite.
+pub fn qualified<D: Dialect + ?Sized>(dialect: &D, database: &str, table: &str) -> String {
+    match dialect.syntax() {
+        Syntax::MySql => format!(
+            "{}.{}",
+            dialect.escape_identifier(database),
+            dialect.escape_identifier(table)
+        ),
+        Syntax::Postgres => format!(
+            "{}.{}",
+            dialect.escape_identifier(crate::postgres::SCHEMA),
+            dialect.escape_identifier(table)
+        ),
+        Syntax::Sqlite => dialect.escape_identifier(table),
+    }
+}
+
+pub fn drop_table<D: Dialect + ?Sized>(dialect: &D, database: &str, table: &str) -> Result<String> {
+    named("a table", table)?;
+    Ok(format!(
+        "DROP TABLE {}",
+        qualified(dialect, database, table)
+    ))
+}
+
+/// Empties a table. SQLite has no `TRUNCATE`, and its `DELETE` is as quick there.
+pub fn truncate_table<D: Dialect + ?Sized>(
+    dialect: &D,
+    database: &str,
+    table: &str,
+) -> Result<Vec<String>> {
+    named("a table", table)?;
+    let table = qualified(dialect, database, table);
+    Ok(vec![match dialect.syntax() {
+        Syntax::Sqlite => format!("DELETE FROM {table}"),
+        _ => format!("TRUNCATE TABLE {table}"),
+    }])
+}
+
+pub fn rename_table<D: Dialect + ?Sized>(
+    dialect: &D,
+    database: &str,
+    table: &str,
+    new_name: &str,
+) -> Result<String> {
+    named("a table", table)?;
+    named("a table", new_name)?;
+    let new_name = new_name.trim();
+    let old = qualified(dialect, database, table);
+    Ok(match dialect.syntax() {
+        Syntax::MySql => format!(
+            "RENAME TABLE {old} TO {}",
+            qualified(dialect, database, new_name)
+        ),
+        _ => format!(
+            "ALTER TABLE {old} RENAME TO {}",
+            dialect.escape_identifier(new_name)
+        ),
+    })
+}
+
+/// Where the name of the table ends in `CREATE TABLE [IF NOT EXISTS] name`, as byte range.
+fn table_name_range(create: &str) -> Option<std::ops::Range<usize>> {
+    let upper = create.to_ascii_uppercase();
+    let mut at = upper.find("CREATE")? + "CREATE".len();
+    let skip_blanks = |at: usize| at + create[at..].len() - create[at..].trim_start().len();
+    for word in ["TABLE", "IF", "NOT", "EXISTS"] {
+        let start = skip_blanks(at);
+        if upper[start..].starts_with(word) {
+            at = start + word.len();
+        } else if word == "TABLE" {
+            return None;
+        }
+    }
+    let start = skip_blanks(at);
+    let rest = &create[start..];
+    let end = match rest.chars().next()? {
+        quote @ ('"' | '`') => {
+            // A doubled quote inside is part of the name.
+            let mut chars = rest.char_indices().skip(1).peekable();
+            loop {
+                let (at, c) = chars.next()?;
+                if c == quote {
+                    if chars.peek().is_some_and(|&(_, next)| next == quote) {
+                        chars.next();
+                    } else {
+                        break at + 1;
+                    }
+                }
+            }
+        }
+        '[' => rest.find(']')? + 1,
+        _ => rest
+            .find(|c: char| c.is_whitespace() || c == '(')
+            .unwrap_or(rest.len()),
+    };
+    Some(start..start + end)
+}
+
+/// A copy of a table. PostgreSQL and MySQL copy the definition themselves; SQLite is given the
+/// original `CREATE TABLE` and names the copy in it, which keeps its keys and column types.
+pub fn copy_table<D: Dialect + ?Sized>(
+    dialect: &D,
+    database: &str,
+    table: &str,
+    new_name: &str,
+    with_data: bool,
+    create_sql: &str,
+) -> Result<Vec<String>> {
+    named("a table", table)?;
+    named("a table", new_name)?;
+    let (from, to) = (
+        qualified(dialect, database, table),
+        qualified(dialect, database, new_name.trim()),
+    );
+    let mut statements = vec![match dialect.syntax() {
+        Syntax::MySql => format!("CREATE TABLE {to} LIKE {from}"),
+        Syntax::Postgres => format!("CREATE TABLE {to} (LIKE {from} INCLUDING ALL)"),
+        Syntax::Sqlite => {
+            let create: &str = super::split_statements(create_sql, Syntax::Sqlite)
+                .into_iter()
+                .next()
+                .unwrap_or_default();
+            let range = table_name_range(create).ok_or_else(|| {
+                Error::Invalid("the CREATE statement of the table could not be read".into())
+            })?;
+            format!("{}{to}{}", &create[..range.start], &create[range.end..])
+        }
+    }];
+    if with_data {
+        statements.push(format!("INSERT INTO {to} SELECT * FROM {from}"));
+    }
+    Ok(statements)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn finds_the_name_in_a_create_statement() {
+        let find = |sql: &str| table_name_range(sql).map(|r| sql[r].to_owned());
+        assert_eq!(find("CREATE TABLE t (id int)"), Some("t".into()));
+        assert_eq!(
+            find("create table \"my t\"(id int)"),
+            Some("\"my t\"".into())
+        );
+        assert_eq!(
+            find("CREATE TABLE IF NOT EXISTS `a``b` (x)"),
+            Some("`a``b`".into())
+        );
+        assert_eq!(find("CREATE TABLE [x y] (a)"), Some("[x y]".into()));
+        assert_eq!(find("CREATE VIEW v AS SELECT 1"), None);
+    }
+}
