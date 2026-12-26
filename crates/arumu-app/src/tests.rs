@@ -1918,6 +1918,10 @@ impl Render for Striped {
 
 /// The stripes reach the bottom without waiting for an unrelated redraw.
 /// How many rows a table has, asked of the server directly.
+fn driver_of(cx: &mut VisualTestContext, workspace: &Entity<Workspace>, name: &str) -> Connection {
+    cx.read(|cx| workspace.read(cx).sessions[name].driver.clone())
+}
+
 fn count_rows(cx: &mut VisualTestContext, driver: &Connection, table: &str) -> u64 {
     let (driver, sql) = (driver.clone(), format!("SELECT count(*) FROM {table}"));
     let result =
@@ -2371,9 +2375,49 @@ fn views_routines_and_triggers_show_in_the_tree(cx: &mut TestAppContext) {
     wait(cx, "the procedure to go", |cx| {
         kinds(cx) == ["view:names", "table:people", "trigger:noted"]
     });
+    // Several tables are given a comment at once.
+    cx.update(|window, cx| {
+        let database = Node::Database {
+            connection: name.clone(),
+            name: db.clone(),
+            expanded: true,
+        };
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&database, TreeAction::BulkEdit, window, cx)
+        })
+    });
+    wait(cx, "the bulk edit", |cx| {
+        cx.read(|cx| workspace.read(cx).bulk_edit.is_some())
+    });
+    let bulk = cx.read(|cx| workspace.read(cx).bulk_edit.clone().unwrap());
+    cx.update(|window, cx| {
+        bulk.update(cx, |this, cx| {
+            this.only(&["people"]);
+            this.comment_all("bulk comment", window, cx);
+            this.apply(window, cx)
+        })
+    });
+    wait(cx, "the comment", |cx| {
+        cx.read(|cx| bulk.read(cx).outcome.is_some())
+    });
+    cx.read(|cx| {
+        let outcome = bulk.read(cx).outcome.clone().unwrap();
+        assert_eq!(outcome, Ok(1), "{outcome:?}");
+    });
+    let options = {
+        let (driver, db) = (driver_of(cx, &workspace, &name), db.clone());
+        cx.foreground_executor()
+            .block_test(crate::backend::run(async move {
+                driver.table_options(&db, "people").await
+            }))
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(options.comment.as_deref(), Some("bulk comment"));
+    cx.update(|window, cx| window.close_all_dialogs(cx));
     // The table goes to another database, with its rows.
     let other = format!("{db}_copy");
-    let driver = cx.read(|cx| workspace.read(cx).sessions[&name].driver.clone());
+    let driver = driver_of(cx, &workspace, &name);
     execute(cx, &driver, vec![format!("CREATE DATABASE `{other}`")]);
     cx.update(|_, cx| {
         workspace.update(cx, |this, _| {

@@ -79,7 +79,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] E2c. Options for the dump (create database, rows per INSERT)
 - [ ] E3. Insert files into table (load files as blobs)
 - [x] E4. Find text in all the tables of a database (database menu); a hit opens its table filtered by the text
-- [ ] E5. Bulk table editor (change engine/collation/comment of several tables)
+- [x] E5. Edit several tables at once: engine, collation, comment (database menu; PostgreSQL only has the comment)
 - [x] E6. Table maintenance for several tables at once (check, analyze, optimize, repair; database menu)
 - [x] E7. Copy a table (structure and rows) to another database or server of the same kind (table menu)
 - [ ] E8. Compare tables (structure diff)

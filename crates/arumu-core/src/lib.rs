@@ -2,6 +2,7 @@
 //! the files in `~/.arumu`. Has no UI dependencies, so it is testable headless.
 
 pub mod admin;
+pub mod bulk;
 pub mod driver;
 pub mod error;
 pub mod format;

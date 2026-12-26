@@ -367,3 +367,7 @@ copy.target: { en: Copy to, es: Copiar a, ca: Copia a, fr: Copier vers }
 copy.copy: { en: Copy, es: Copiar, ca: Copia, fr: Copier }
 copy.done: { en: "Copied. Rows:", es: "Copiada. Filas:", ca: "Copiada. Files:", fr: "Copiée. Lignes :" }
 copy.nowhere: { en: There is no other database of the same kind of server to copy to, es: No hay otra base de datos del mismo tipo de servidor adonde copiar, ca: No hi ha cap altra base de dades del mateix tipus de servidor on copiar, fr: Aucune autre base du même type de serveur où copier }
+tree.bulk_edit: { en: Edit several tables…, es: Editar varias tablas…, ca: Edita diverses taules…, fr: Modifier plusieurs tables… }
+bulk.set_comment: { en: Set the comment, es: Cambiar el comentario, ca: Canvia el comentari, fr: Changer le commentaire }
+bulk.apply: { en: Apply, es: Aplicar, ca: Aplica, fr: Appliquer }
+bulk.done: { en: "Statements run:", es: "Sentencias ejecutadas:", ca: "Sentències executades:", fr: "Requêtes exécutées :" }

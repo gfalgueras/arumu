@@ -11,6 +11,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 
+use crate::bulk_edit::BulkEdit;
 use crate::copy_table::{CopyTable, Destination};
 use crate::export_db::ExportDatabase;
 use crate::find_text::{FindText, OpenHit};
@@ -36,6 +37,8 @@ pub(crate) enum TreeAction {
     OpenData,
     OpenStructure,
     CopyName,
+    /// Changes the engine, collation or comment of several tables.
+    BulkEdit,
     /// Copies the table to another database or server.
     CopyTable,
     /// Asks for text and looks for it in every table of the database.
@@ -98,6 +101,7 @@ impl TreeAction {
             TreeAction::TableDetails => "tree.table_details",
             TreeAction::FindText => "tree.find_text",
             TreeAction::CopyTable => "tree.copy_table",
+            TreeAction::BulkEdit => "tree.bulk_edit",
             TreeAction::InsertName => "tree.insert_name",
             TreeAction::CopyCreate => "tree.copy_create",
             TreeAction::CreateDatabase => "tree.create_database",
@@ -188,6 +192,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
                 TableDetails,
                 FindText,
             ],
+            if manage { vec![BulkEdit] } else { vec![] },
             // What the engine can hold: databases that can be altered are MySQL's, those that
             // can only be managed PostgreSQL's, the rest SQLite's.
             [
@@ -328,6 +333,12 @@ impl Workspace {
                     ..
                 },
             ) => self.open_copy_table(connection, database, name, window, cx),
+            (
+                TreeAction::BulkEdit,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.open_bulk_edit(connection, name, window, cx),
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
                 self.open_server_info(name, window, cx)
             }
@@ -634,6 +645,48 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_facts(connection, true, window, cx)
+    }
+
+    /// A dialog to give several tables of a database the same engine, collation or comment.
+    fn open_bulk_edit(
+        &mut self,
+        connection: &str,
+        database: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let (driver, database) = (session.driver.clone(), database.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let (listing, name) = (driver.clone(), database.clone());
+            let lists = backend::run(async move {
+                let tables = listing.tables(&name).await?;
+                let engines = listing.engines().await.unwrap_or_default();
+                let collations = listing.collations().await.unwrap_or_default();
+                Ok((tables, engines, collations))
+            })
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| match lists {
+                Ok((tables, engines, collations)) => {
+                    let names = tables.into_iter().map(|t| t.name).collect();
+                    let collations = collations.into_iter().map(|c| c.name).collect();
+                    let view = cx.new(|cx| {
+                        BulkEdit::new(driver, database, names, engines, collations, window, cx)
+                    });
+                    this.bulk_edit = Some(view.clone());
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        dialog
+                            .title(tr("tree.bulk_edit"))
+                            .w(px(520.))
+                            .child(view.clone())
+                    });
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// A dialog to copy a table to a database of any open server of the same kind.

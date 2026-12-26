@@ -3,6 +3,7 @@
 
 mod assets;
 mod backend;
+mod bulk_edit;
 mod column_type;
 mod completion;
 mod connection_form;

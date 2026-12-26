@@ -127,6 +127,8 @@ pub struct Workspace {
     pub(crate) maintenance: Option<Entity<crate::maintenance::Maintenance>>,
     /// The text search last opened.
     pub(crate) find_text: Option<Entity<crate::find_text::FindText>>,
+    /// The edit of several tables last opened.
+    pub(crate) bulk_edit: Option<Entity<crate::bulk_edit::BulkEdit>>,
     /// The table copy last opened.
     pub(crate) copy_table: Option<Entity<crate::copy_table::CopyTable>>,
     /// The form to rename or copy a table last opened.
@@ -257,6 +259,7 @@ impl Workspace {
             maintenance: None,
             find_text: None,
             copy_table: None,
+            bulk_edit: None,
             table_name: None,
             settings_subscription: None,
             close_confirmed: false,
