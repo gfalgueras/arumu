@@ -47,6 +47,36 @@ fn character_set(charset: Option<&str>, collation: Option<&str>) -> Result<Strin
     Ok(sql)
 }
 
+/// What a MySQL `FLUSH` empties or reloads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Flush {
+    Privileges,
+    Tables,
+    Logs,
+    Status,
+    Hosts,
+}
+
+impl Flush {
+    pub const ALL: [Flush; 5] = [
+        Flush::Privileges,
+        Flush::Tables,
+        Flush::Logs,
+        Flush::Status,
+        Flush::Hosts,
+    ];
+
+    pub fn sql(self) -> &'static str {
+        match self {
+            Flush::Privileges => "FLUSH PRIVILEGES",
+            Flush::Tables => "FLUSH TABLES",
+            Flush::Logs => "FLUSH LOGS",
+            Flush::Status => "FLUSH STATUS",
+            Flush::Hosts => "FLUSH HOSTS",
+        }
+    }
+}
+
 pub fn create_database<D: Dialect + ?Sized>(
     dialect: &D,
     name: &str,

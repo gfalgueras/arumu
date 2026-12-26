@@ -272,3 +272,8 @@ export_db.create_database: { en: Create the database and use it, es: Crear la ba
 export_db.rows_per_insert: { en: Rows per INSERT, es: Filas por INSERT, ca: Files per INSERT, fr: Lignes par INSERT }
 tree.server_info: { en: Server information, es: Información del servidor, ca: Informació del servidor, fr: Informations du serveur }
 tree.command_statistics: { en: Command statistics, es: Estadísticas de comandos, ca: Estadístiques d’ordres, fr: Statistiques des commandes }
+tree.flush_privileges: { en: Flush privileges, es: Recargar privilegios, ca: Recarrega privilegis, fr: Recharger les privilèges }
+tree.flush_tables: { en: Flush tables, es: Cerrar tablas abiertas, ca: Tanca taules obertes, fr: Vider les tables }
+tree.flush_logs: { en: Flush logs, es: Rotar registros, ca: Rota registres, fr: Vider les journaux }
+tree.flush_status: { en: Reset status counters, es: Reiniciar contadores de estado, ca: Reinicia comptadors d’estat, fr: Remettre à zéro les compteurs d’état }
+tree.flush_hosts: { en: Flush hosts, es: Vaciar la caché de hosts, ca: Buida la memòria cau d’hosts, fr: Vider le cache des hôtes }

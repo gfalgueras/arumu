@@ -33,6 +33,17 @@ async fn databases(driver: &Connection) {
     let _ = run(driver, None, vec![driver.drop_database_sql(name).unwrap()]).await;
     assert!(driver.can_manage_databases());
 
+    // Every FLUSH is accepted by the server.
+    if driver.syntax() == sql::Syntax::MySql {
+        for flush in sql::objects::Flush::ALL {
+            // HOSTS is gone from newer servers; the others must work.
+            let result = run(driver, None, vec![flush.sql().to_owned()]).await;
+            if flush != sql::objects::Flush::Hosts {
+                result.unwrap_or_else(|e| panic!("{}: {e}", flush.sql()));
+            }
+        }
+    }
+
     // The commands that ran so far are counted, with their share.
     let commands = driver.command_statistics().await.unwrap();
     if driver.syntax() == sql::Syntax::MySql {

@@ -1,6 +1,6 @@
 //! The right-click menu of the tree, and what its entries do.
 
-use arumu_core::sql::objects::Template;
+use arumu_core::sql::objects::{Flush, Template};
 use arumu_core::{CancelHandle, DbObject, ObjectKind};
 use gpui::{
     AppContext as _, ClipboardItem, Context, InteractiveElement as _, ParentElement as _,
@@ -64,6 +64,8 @@ pub(crate) enum TreeAction {
     ServerInfo,
     /// How often each kind of command ran.
     CommandStatistics,
+    /// Empties or reloads something of the MySQL server.
+    Flush(Flush),
     /// Checks, analyzes or optimizes several tables of the database.
     Maintenance,
 }
@@ -99,6 +101,11 @@ impl TreeAction {
             TreeAction::ExportDatabase => "tree.export_database",
             TreeAction::ServerInfo => "tree.server_info",
             TreeAction::CommandStatistics => "tree.command_statistics",
+            TreeAction::Flush(Flush::Privileges) => "tree.flush_privileges",
+            TreeAction::Flush(Flush::Tables) => "tree.flush_tables",
+            TreeAction::Flush(Flush::Logs) => "tree.flush_logs",
+            TreeAction::Flush(Flush::Status) => "tree.flush_status",
+            TreeAction::Flush(Flush::Hosts) => "tree.flush_hosts",
             TreeAction::Maintenance => "tree.maintenance",
             TreeAction::Generate(Template::Select) => "tree.generate_select",
             TreeAction::Generate(Template::Insert) => "tree.generate_insert",
@@ -134,6 +141,14 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             },
             if *connected && manage {
                 vec![CreateDatabase]
+            } else {
+                vec![]
+            },
+            if *connected && manage && alter {
+                arumu_core::sql::objects::Flush::ALL
+                    .into_iter()
+                    .map(TreeAction::Flush)
+                    .collect()
             } else {
                 vec![]
             },
@@ -225,6 +240,10 @@ impl Workspace {
             }
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
                 self.open_server_info(name, window, cx)
+            }
+            (TreeAction::Flush(flush), Node::Connection { name, .. }) => {
+                let statements = vec![flush.sql().to_owned()];
+                self.run_script(name, None, statements, window, cx)
             }
             (TreeAction::CommandStatistics, Node::Connection { name, .. }) => {
                 self.open_command_statistics(name, window, cx)
@@ -1243,6 +1262,23 @@ mod tests {
             .flatten()
             .collect();
         assert!(!all.contains(&TreeAction::DropDatabase));
+
+        // The FLUSH commands are for MySQL: an open connection that manages and alters databases.
+        let open = Node::Connection {
+            name: "c".into(),
+            connected: true,
+        };
+        let flush = |manage, alter| {
+            actions(&open, manage, alter)
+                .into_iter()
+                .flatten()
+                .filter(|a| matches!(a, TreeAction::Flush(_)))
+                .count()
+        };
+        assert_eq!(
+            (flush(true, true), flush(true, false), flush(false, false)),
+            (5, 0, 0)
+        );
 
         // A connection that is not open can be opened, not closed or refreshed.
         let closed = Node::Connection {
