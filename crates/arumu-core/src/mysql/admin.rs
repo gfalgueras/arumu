@@ -10,7 +10,7 @@ use mysql_async::{Conn, Params, Row};
 use super::{MySqlDriver, optional_string, string, to_rows};
 use crate::admin::{
     Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause,
-    first_row, shares,
+    first_row, index_columns, index_method, shares,
 };
 use crate::sql::objects;
 use crate::{
@@ -212,7 +212,7 @@ impl Admin for MySqlDriver {
             .conn(None)
             .await?
             .exec(
-                "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE, INDEX_TYPE \
+                "SELECT INDEX_NAME, COLUMN_NAME, NON_UNIQUE, INDEX_TYPE, SUB_PART, COLLATION \
                  FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? \
                  ORDER BY INDEX_NAME, SEQ_IN_INDEX",
                 (database, table),
@@ -223,8 +223,15 @@ impl Admin for MySqlDriver {
             let mut v = row.unwrap().into_iter();
             let (name, column) = (string(&mut v), string(&mut v));
             let (non_unique, method) = (string(&mut v), string(&mut v));
+            let (length, order) = (string(&mut v), string(&mut v));
+            let length = length.parse::<u32>().ok();
+            let descending = order == "D";
             match indexes.iter_mut().find(|i| i.name == name) {
-                Some(index) => index.columns.push(column),
+                Some(index) => {
+                    index.columns.push(column);
+                    index.lengths.push(length);
+                    index.descending.push(descending);
+                }
                 None => {
                     let kind = match method.as_str() {
                         _ if name == "PRIMARY" => IndexKind::Primary,
@@ -236,7 +243,15 @@ impl Admin for MySqlDriver {
                     indexes.push(IndexInfo {
                         name,
                         columns: vec![column],
+                        // Full-text and spatial indexes have no choice of method.
+                        method: if matches!(kind, IndexKind::Fulltext | IndexKind::Spatial) {
+                            String::new()
+                        } else {
+                            method
+                        },
                         kind,
+                        lengths: vec![length],
+                        descending: vec![descending],
                     });
                 }
             }
@@ -274,6 +289,14 @@ impl Admin for MySqlDriver {
     }
 
     fn supports_checks(&self) -> bool {
+        true
+    }
+
+    fn index_methods(&self) -> &'static [&'static str] {
+        &["BTREE", "HASH"]
+    }
+
+    fn supports_index_prefix(&self) -> bool {
         true
     }
 
@@ -353,10 +376,11 @@ impl Admin for MySqlDriver {
                 if index.columns.is_empty() {
                     return Err(Error::Invalid("an index needs columns".into()));
                 }
-                let columns = self.identifiers(&index.columns);
+                let columns = index_columns(self, index, true);
+                let using = index_method(index)?;
                 let kind = match index.kind {
                     IndexKind::Primary => {
-                        return Ok(vec![format!("{alter} ADD PRIMARY KEY ({columns})")]);
+                        return Ok(vec![format!("{alter} ADD PRIMARY KEY ({columns}){using}")]);
                     }
                     IndexKind::Unique => "UNIQUE INDEX",
                     IndexKind::Index => "INDEX",
@@ -364,10 +388,10 @@ impl Admin for MySqlDriver {
                     IndexKind::Spatial => "SPATIAL INDEX",
                 };
                 if index.name.is_empty() {
-                    format!("ADD {kind} ({columns})")
+                    format!("ADD {kind} ({columns}){using}")
                 } else {
                     format!(
-                        "ADD {kind} {} ({columns})",
+                        "ADD {kind} {} ({columns}){using}",
                         self.escape_identifier(&index.name)
                     )
                 }

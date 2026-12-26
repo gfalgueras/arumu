@@ -250,15 +250,44 @@ async fn journey(driver: &Connection, db: &str) {
         name: "child_by_name".into(),
         columns: vec!["name".into(), "id".into()],
         kind: IndexKind::Unique,
+        descending: vec![false, true],
+        ..Default::default()
     };
     apply(driver, db, SchemaChange::AddIndex(index.clone())).await;
     let indexes = driver.indexes(db, "child").await.unwrap();
-    assert!(indexes.contains(&index), "{indexes:?}");
+    let found = indexes.iter().find(|i| i.name == index.name);
+    let found = found.unwrap_or_else(|| panic!("{indexes:?}"));
+    assert_eq!((&found.columns, found.kind), (&index.columns, index.kind));
+    // The order of each column comes back as it was asked for.
+    assert_eq!(found.descending, [false, true], "{found:?}");
     assert!(indexes.iter().any(|i| i.kind == IndexKind::Primary));
     let definition = driver.create_statement(db, "child").await.unwrap();
     assert!(definition.starts_with("CREATE TABLE") && definition.contains("child_by_name"));
     apply(driver, db, SchemaChange::DropIndex(index)).await;
     assert_eq!(driver.indexes(db, "child").await.unwrap().len(), 1);
+    // Where the engine offers methods, the one asked for is the one reported.
+    if let Some(method) = driver
+        .index_methods()
+        .iter()
+        .find(|m| m.eq_ignore_ascii_case("hash"))
+    {
+        let hashed = IndexInfo {
+            name: "child_hashed".into(),
+            columns: vec!["name".into()],
+            method: (*method).into(),
+            ..Default::default()
+        };
+        apply(driver, db, SchemaChange::AddIndex(hashed)).await;
+        let indexes = driver.indexes(db, "child").await.unwrap();
+        let found = indexes
+            .iter()
+            .find(|i| i.name == "child_hashed")
+            .expect("the index");
+        assert!(found.method.eq_ignore_ascii_case("hash"), "{found:?}");
+        apply(driver, db, SchemaChange::DropIndex(found.clone())).await;
+    } else {
+        assert!(driver.index_methods().is_empty());
+    }
 
     let completions = driver.completions(db).await.unwrap();
     assert_eq!(completions[1], ("parent".into(), vec!["id".into()]));

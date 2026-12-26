@@ -398,7 +398,10 @@ impl StructureView {
         } else {
             "schema.add_index"
         });
-        let form = cx.new(|cx| IndexForm::new(columns, original, window, cx));
+        let capabilities = self.source.as_ref().map_or((&[][..], false), |s| {
+            (s.driver.index_methods(), s.driver.supports_index_prefix())
+        });
+        let form = cx.new(|cx| IndexForm::new(columns, original, capabilities, window, cx));
         self.form_subscription = Some(cx.subscribe_in(
             &form,
             window,

@@ -1137,6 +1137,7 @@ mod tests {
                 name: "by_note".into(),
                 columns: vec!["note".into()],
                 kind: IndexKind::Index,
+                ..Default::default()
             }];
             // Rename `name`, add a column after `id`, and move `note` to the front.
             view.pending.push(pending(SchemaChange::ModifyColumn {

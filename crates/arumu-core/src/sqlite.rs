@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, params_from_iter};
 
-use crate::admin::{Cancellation, TypeFamily};
+use crate::admin::{Cancellation, TypeFamily, index_columns};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
     Admin, CancelHandle, CheckConstraint, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver,
@@ -397,18 +397,19 @@ impl Admin for SqliteDriver {
             let mut indexes = Vec::new();
             for index in rows(conn, list, &[Value::text(table)])? {
                 let name = text(index.first());
-                let parts = "SELECT name FROM pragma_index_info(?1) ORDER BY seqno";
+                let parts = "SELECT name, desc FROM pragma_index_xinfo(?1) WHERE key = 1 \
+                             ORDER BY seqno";
+                let parts = rows(conn, parts, &[Value::text(name.as_str())])?;
                 indexes.push(IndexInfo {
-                    columns: rows(conn, parts, &[Value::text(name.as_str())])?
-                        .iter()
-                        .map(|r| text(r.first()))
-                        .collect(),
+                    columns: parts.iter().map(|r| text(r.first())).collect(),
+                    descending: parts.iter().map(|r| text(r.get(1)) == "1").collect(),
                     kind: match (text(index.get(2)).as_str(), text(index.get(1)).as_str()) {
                         ("pk", _) => IndexKind::Primary,
                         (_, "1") => IndexKind::Unique,
                         _ => IndexKind::Index,
                     },
                     name,
+                    ..Default::default()
                 });
             }
             // An INTEGER PRIMARY KEY is the row id and has no index of its own.
@@ -424,6 +425,7 @@ impl Admin for SqliteDriver {
                         name: "PRIMARY".into(),
                         columns: keys,
                         kind: IndexKind::Primary,
+                        ..Default::default()
                     },
                 );
             }
@@ -577,12 +579,11 @@ impl Admin for SqliteDriver {
                 } else {
                     index.name.clone()
                 };
-                let columns: Vec<String> = index.columns.iter().map(|c| ident(c)).collect();
                 format!(
                     "CREATE {unique}INDEX {} ON {} ({})",
                     ident(&name),
                     ident(table),
-                    columns.join(", ")
+                    index_columns(self, index, false)
                 )
             }
             SchemaChange::DropIndex(index) if index.kind != IndexKind::Primary => {

@@ -41,20 +41,84 @@ pub struct TypeFamily {
     pub types: &'static [&'static str],
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum IndexKind {
     Primary,
     Unique,
+    #[default]
     Index,
     Fulltext,
     Spatial,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct IndexInfo {
     pub name: String,
     pub columns: Vec<String>,
     pub kind: IndexKind,
+    /// `BTREE`, `HASH`… or empty for what the engine does by default.
+    pub method: String,
+    /// How many characters of each column are indexed, parallel to `columns`; may be shorter,
+    /// and `None` is the whole value.
+    pub lengths: Vec<Option<u32>>,
+    /// Which of the columns are sorted from the greatest, parallel to `columns`; may be shorter.
+    pub descending: Vec<bool>,
+}
+
+impl IndexInfo {
+    /// Whether both are the same index: what the engine reports and what a form builds may
+    /// differ in how much they say about the lengths and the order.
+    pub fn same_as(&self, other: &IndexInfo) -> bool {
+        let at = |list: &[Option<u32>], i: usize| list.get(i).copied().flatten();
+        let desc = |list: &[bool], i: usize| list.get(i).copied().unwrap_or(false);
+        self.name == other.name
+            && self.columns == other.columns
+            && self.kind == other.kind
+            && self.method.eq_ignore_ascii_case(&other.method)
+            && (0..self.columns.len()).all(|i| {
+                at(&self.lengths, i) == at(&other.lengths, i)
+                    && desc(&self.descending, i) == desc(&other.descending, i)
+            })
+    }
+}
+
+/// The columns of an index as `CREATE INDEX` writes them: `a(10) DESC, b`. Prefix lengths are
+/// only written where the engine takes them.
+pub(crate) fn index_columns<D: Dialect + ?Sized>(
+    dialect: &D,
+    index: &IndexInfo,
+    prefixes: bool,
+) -> String {
+    let parts: Vec<String> = index
+        .columns
+        .iter()
+        .enumerate()
+        .map(|(at, column)| {
+            let mut part = dialect.escape_identifier(column);
+            if prefixes && let Some(Some(length)) = index.lengths.get(at) {
+                part += &format!("({length})");
+            }
+            if index.descending.get(at).copied().unwrap_or(false) {
+                part += " DESC";
+            }
+            part
+        })
+        .collect();
+    parts.join(", ")
+}
+
+/// `USING method`, if the index has one and it is a plain word.
+pub(crate) fn index_method(index: &IndexInfo) -> Result<String> {
+    if index.method.is_empty() {
+        return Ok(String::new());
+    }
+    if !index.method.chars().all(|c| c.is_ascii_alphabetic()) {
+        return Err(Error::Invalid(format!(
+            "not an index method: {}",
+            index.method
+        )));
+    }
+    Ok(format!(" USING {}", index.method.to_ascii_uppercase()))
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -305,6 +369,14 @@ pub trait Admin: Dialect + Send + Sync {
     async fn checks(&self, database: &str, table: &str) -> Result<Vec<CheckConstraint>>;
     /// Whether checks can be added and dropped.
     fn supports_checks(&self) -> bool;
+    /// The methods an index can be made with, besides the default.
+    fn index_methods(&self) -> &'static [&'static str] {
+        &[]
+    }
+    /// Whether an index can cover only the first characters of a column.
+    fn supports_index_prefix(&self) -> bool {
+        false
+    }
     async fn create_statement(&self, database: &str, table: &str) -> Result<String>;
     /// The statements that make `change`. What the user is shown is exactly
     /// what [`crate::Driver::execute`] is then given.
@@ -491,6 +563,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn indexes_are_the_same_when_the_lengths_and_order_agree() {
+        let base = IndexInfo {
+            name: "i".into(),
+            columns: vec!["a".into(), "b".into()],
+            method: "BTREE".into(),
+            ..Default::default()
+        };
+        let reported = IndexInfo {
+            lengths: vec![None, None],
+            descending: vec![false, false],
+            method: "btree".into(),
+            ..base.clone()
+        };
+        assert!(base.same_as(&reported));
+        let longer = IndexInfo {
+            lengths: vec![Some(10)],
+            ..base.clone()
+        };
+        let backwards = IndexInfo {
+            descending: vec![false, true],
+            ..base.clone()
+        };
+        assert!(!base.same_as(&longer) && !base.same_as(&backwards));
+    }
+
+    #[test]
     fn previews_changes_in_order() {
         let column = |name: &str| ColumnInfo {
             name: name.into(),
@@ -503,6 +601,7 @@ mod tests {
             name: "by_name".into(),
             columns: vec!["name".into()],
             kind: IndexKind::Index,
+            ..Default::default()
         }];
         let mut keys = Vec::new();
         let changes = [

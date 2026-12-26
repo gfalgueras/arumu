@@ -256,14 +256,57 @@ async fn structure_import_export_and_server() {
         name: "by_note".into(),
         columns: vec!["note".into()],
         kind: IndexKind::Unique,
+        ..Default::default()
     };
     change(&driver, db, SchemaChange::AddIndex(index.clone())).await;
-    assert!(driver.indexes(db, "child").await.unwrap().contains(&index));
+    let found = driver.indexes(db, "child").await.unwrap();
+    let found = found
+        .iter()
+        .find(|i| i.name == "by_note")
+        .expect("the index");
+    assert_eq!((&found.columns, found.kind), (&index.columns, index.kind));
+    assert_eq!(found.method, "BTREE");
     change(&driver, db, SchemaChange::DropIndex(index)).await;
     assert_eq!(
         driver.indexes(db, "child").await.unwrap()[0].kind,
         IndexKind::Primary
     );
+
+    // An index can cover the start of a column only, and say how it is built.
+    assert_eq!(driver.index_methods(), ["BTREE", "HASH"]);
+    assert!(driver.supports_index_prefix());
+    let prefixed = IndexInfo {
+        name: "by_start".into(),
+        columns: vec!["note".into()],
+        lengths: vec![Some(3)],
+        descending: vec![true],
+        method: "BTREE".into(),
+        ..Default::default()
+    };
+    let sql = driver
+        .schema_change_sql(db, "child", &SchemaChange::AddIndex(prefixed.clone()))
+        .unwrap();
+    assert!(
+        sql[0].contains("(`note`(3) DESC)") && sql[0].ends_with(" USING BTREE"),
+        "{sql:?}"
+    );
+    change(&driver, db, SchemaChange::AddIndex(prefixed)).await;
+    let found = driver.indexes(db, "child").await.unwrap();
+    let found = found
+        .iter()
+        .find(|i| i.name == "by_start")
+        .expect("the index");
+    assert_eq!(found.lengths, [Some(3)]);
+    let bad = IndexInfo {
+        method: "BTREE; DROP TABLE child".into(),
+        ..found.clone()
+    };
+    assert!(
+        driver
+            .schema_change_sql(db, "child", &SchemaChange::AddIndex(bad))
+            .is_err()
+    );
+    change(&driver, db, SchemaChange::DropIndex(found.clone())).await;
 
     let key = ForeignKey {
         name: "to_parent".into(),

@@ -173,6 +173,7 @@ mod tests {
                 name: "by_name".into(),
                 columns: vec!["name".into()],
                 kind: IndexKind::Index,
+                ..Default::default()
             }],
             ..Default::default()
         };

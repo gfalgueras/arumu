@@ -387,3 +387,6 @@ files.content: { en: Column for the contents, es: Columna para el contenido, ca:
 files.name: { en: Column for the file name, es: Columna para el nombre del archivo, ca: Columna per al nom del fitxer, fr: Colonne pour le nom du fichier }
 files.insert: { en: Insert, es: Insertar, ca: Insereix, fr: Insérer }
 files.done: { en: "Rows added:", es: "Filas añadidas:", ca: "Files afegides:", fr: "Lignes ajoutées :" }
+schema.index_method: { en: Method, es: Método, ca: Mètode, fr: Méthode }
+schema.index_length: { en: Prefix length, es: Longitud del prefijo, ca: Longitud del prefix, fr: Longueur du préfixe }
+schema.descending: { en: Descending, es: Descendente, ca: Descendent, fr: Décroissant }

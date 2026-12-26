@@ -14,7 +14,8 @@ use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
 use crate::admin::{
-    Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause, first_row, shares,
+    Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause, first_row,
+    index_columns, index_method, shares,
 };
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
@@ -569,8 +570,10 @@ impl Driver for PostgresDriver {
 impl Admin for PostgresDriver {
     async fn indexes(&self, database: &str, table: &str) -> Result<Vec<IndexInfo>> {
         let sql = format!(
-            "SELECT i.relname, x.indisprimary, x.indisunique, a.attname \
+            "SELECT i.relname, x.indisprimary, x.indisunique, a.attname, am.amname, \
+             (x.indoption[k.position - 1] & 1) \
              FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid \
+             JOIN pg_am am ON am.oid = i.relam \
              JOIN unnest(x.indkey) WITH ORDINALITY k(attnum, position) ON true \
              JOIN pg_attribute a ON a.attrelid = x.indrelid AND a.attnum = k.attnum \
              WHERE x.indrelid = {} ORDER BY NOT x.indisprimary, i.relname, k.position",
@@ -589,12 +592,15 @@ impl Admin for PostgresDriver {
                 };
                 indexes.push(IndexInfo {
                     name,
-                    columns: Vec::new(),
                     kind,
+                    method: text(row.get(4)),
+                    ..Default::default()
                 });
             }
             if let Some(index) = indexes.last_mut() {
                 index.columns.push(text(row.get(3)));
+                index.lengths.push(None);
+                index.descending.push(text(row.get(5)) == "1");
             }
         }
         Ok(indexes)
@@ -630,6 +636,10 @@ impl Admin for PostgresDriver {
 
     fn supports_checks(&self) -> bool {
         true
+    }
+
+    fn index_methods(&self) -> &'static [&'static str] {
+        &["btree", "hash", "gist", "gin", "brin", "spgist"]
     }
 
     async fn foreign_keys(&self, database: &str, table: &str) -> Result<Vec<ForeignKey>> {
@@ -826,7 +836,7 @@ impl Admin for PostgresDriver {
                 if index.columns.is_empty() {
                     return Err(Error::Invalid("an index needs columns".into()));
                 }
-                let columns = self.identifiers(&index.columns);
+                let columns = index_columns(self, index, false);
                 let unique = match index.kind {
                     IndexKind::Primary => {
                         return Ok(vec![format!("{alter} ADD PRIMARY KEY ({columns})")]);
@@ -840,8 +850,9 @@ impl Admin for PostgresDriver {
                 } else {
                     format!("{} ", ident(&index.name))
                 };
+                let using = index_method(index)?;
                 vec![format!(
-                    "CREATE {unique}INDEX {name}ON {} ({columns})",
+                    "CREATE {unique}INDEX {name}ON {}{using} ({columns})",
                     self.qualified(table)
                 )]
             }

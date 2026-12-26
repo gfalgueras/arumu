@@ -437,6 +437,12 @@ pub struct IndexForm {
     name: Entity<InputState>,
     kind: usize,
     columns: ColumnPicker,
+    /// The methods the engine offers, and the choice among them and the default.
+    methods: Option<(Choice, &'static [&'static str])>,
+    /// Whether a column can be indexed by its first characters only.
+    prefix: bool,
+    /// For each column of the table: how long a prefix, and whether from the greatest.
+    details: Vec<(Entity<InputState>, bool)>,
 }
 
 impl EventEmitter<Submitted> for IndexForm {}
@@ -445,12 +451,41 @@ impl IndexForm {
     pub fn new(
         columns: Vec<String>,
         original: Option<IndexInfo>,
+        (methods, prefix): (&'static [&'static str], bool),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
         let shown = original.as_ref();
         let kind = shown.and_then(|i| INDEX_KINDS.iter().position(|k| k.0 == i.kind));
+        let details = columns
+            .iter()
+            .map(|column| {
+                let at = shown.and_then(|i| i.columns.iter().position(|c| c == column));
+                let length = at
+                    .and_then(|at| shown?.lengths.get(at).copied().flatten())
+                    .map_or(String::new(), |n| n.to_string());
+                let desc = at
+                    .and_then(|at| shown?.descending.get(at).copied())
+                    .unwrap_or(false);
+                (input(&length, window, cx), desc)
+            })
+            .collect();
+        let methods = (!methods.is_empty()).then(|| {
+            let mut options = vec![SharedString::from("—")];
+            options.extend(methods.iter().map(|m| SharedString::from(*m)));
+            let at = shown
+                .and_then(|i| {
+                    methods
+                        .iter()
+                        .position(|m| m.eq_ignore_ascii_case(&i.method))
+                })
+                .map_or(0, |at| at + 1);
+            (choice(options, at, window, cx), methods)
+        });
         IndexForm {
+            methods,
+            prefix,
+            details,
             name: input(shown.map_or("", |i| &i.name), window, cx),
             kind: kind.unwrap_or(0),
             columns: ColumnPicker {
@@ -462,14 +497,37 @@ impl IndexForm {
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
+        let at = |column: &String| self.columns.columns.iter().position(|c| c == column);
+        let picked = &self.columns.picked;
+        let mut lengths = Vec::new();
+        let mut descending = Vec::new();
+        for column in picked {
+            let (length, desc) = at(column).map_or((None, false), |i| {
+                let (input, desc) = &self.details[i];
+                (input.read(cx).value().trim().parse::<u32>().ok(), *desc)
+            });
+            lengths.push(if self.prefix { length } else { None });
+            descending.push(desc);
+        }
+        let method = self
+            .methods
+            .as_ref()
+            .map_or(String::new(), |(choice, methods)| {
+                selected(choice, cx)
+                    .checked_sub(1)
+                    .map_or(String::new(), |i| methods[i].to_owned())
+            });
         let index = IndexInfo {
             name: self.name.read(cx).value().trim().to_owned(),
-            columns: self.columns.picked.clone(),
+            columns: picked.clone(),
             kind: INDEX_KINDS[self.kind].0,
+            method,
+            lengths,
+            descending,
         };
         // An index cannot be altered: it is dropped and created again.
         let changes = match &self.original {
-            Some(original) if *original == index => Vec::new(),
+            Some(original) if original.same_as(&index) => Vec::new(),
             Some(original) => vec![
                 SchemaChange::DropIndex(original.clone()),
                 SchemaChange::AddIndex(index),
@@ -494,7 +552,54 @@ impl Render for IndexForm {
                 "schema.columns",
                 self.columns.render(cx, |this: &mut Self| &mut this.columns),
             ))
+            .children(
+                self.methods
+                    .as_ref()
+                    .map(|(method, _)| field("schema.index_method", Select::new(method))),
+            )
+            .children(self.render_details(cx))
             .child(save_button(cx, Self::submit))
+    }
+}
+
+impl IndexForm {
+    /// For each column picked, how much of it is indexed and in which order.
+    fn render_details(&self, cx: &mut Context<Self>) -> Option<gpui::Div> {
+        if self.columns.picked.is_empty() || (!self.prefix && self.methods.is_none()) {
+            return None;
+        }
+        let rows = self.columns.picked.iter().filter_map(|column| {
+            let index = self.columns.columns.iter().position(|c| c == column)?;
+            let (length, desc) = &self.details[index];
+            Some(
+                h_flex()
+                    .gap_2()
+                    .items_center()
+                    .child(
+                        div()
+                            .w(px(140.))
+                            .text_sm()
+                            .child(SharedString::from(column.clone())),
+                    )
+                    .children(self.prefix.then(|| {
+                        h_flex()
+                            .gap_1()
+                            .items_center()
+                            .child(div().text_xs().child(tr("schema.index_length")))
+                            .child(div().w(px(70.)).child(Input::new(length)))
+                    }))
+                    .child(
+                        Checkbox::new(("index-desc", index))
+                            .label(tr("schema.descending"))
+                            .checked(*desc)
+                            .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                                this.details[index].1 = *checked;
+                                cx.notify();
+                            })),
+                    ),
+            )
+        });
+        Some(v_flex().gap_1().children(rows))
     }
 }
 
