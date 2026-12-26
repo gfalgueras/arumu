@@ -68,7 +68,8 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] D10. Run with "continue after errors" (Electron parity), per tab
 - [ ] D11. Word wrap, zoom, show whitespace
 - [ ] D12. Duplicate line, move line, select word occurrences
-- [ ] D13. Pin a tab; reopen a closed tab
+- [x] D13. Reopen a closed tab (Ctrl+Shift+T; the last ten that had text)
+- [ ] D13b. Pin a tab
 
 ## E. Tools
 

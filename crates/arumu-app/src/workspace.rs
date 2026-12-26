@@ -29,7 +29,7 @@ use crate::settings::{self, Saved, SettingsDialog};
 use crate::sidebar::{Node, NodeKey};
 use crate::structure_view::{Changed, StructureView};
 use crate::ui::notify_error;
-use crate::{CloseTab, NewTab, Reload, RunAll, RunStatement, backend, tr};
+use crate::{CloseTab, NewTab, Reload, ReopenTab, RunAll, RunStatement, backend, tr};
 
 const ENGINES: [&str; 4] = ["mysql", "mariadb", "postgres", "sqlite"];
 const SIDEBAR_WIDTH: f32 = 260.;
@@ -86,6 +86,8 @@ pub struct Workspace {
     pub(crate) processes: Entity<ProcessesView>,
     pub(crate) variables: Entity<VariablesView>,
     pub(crate) tabs: Vec<QueryTab>,
+    /// The tabs closed in this session, the last closed at the end, to bring back.
+    pub(crate) closed_tabs: Vec<arumu_core::storage::SavedTab>,
     pub(crate) target: Option<Target>,
     /// Table and column names of the target database, for completion.
     pub(crate) schema: Schema,
@@ -215,6 +217,7 @@ impl Workspace {
             processes,
             variables,
             tabs: Vec::new(),
+            closed_tabs: Vec::new(),
             target: None,
             schema: Schema::default(),
             history,
@@ -883,6 +886,7 @@ impl Render for Workspace {
             .size_full()
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &NewTab, window, cx| this.add_tab(window, cx)))
+            .on_action(cx.listener(|this, _: &ReopenTab, window, cx| this.reopen_tab(window, cx)))
             // Over a table, the keys that run a query read it again.
             .on_action(cx.listener(|this, _: &Reload, window, cx| this.reload_data(window, cx)))
             .on_action(cx.listener(|this, _: &RunAll, window, cx| this.reload_data(window, cx)))

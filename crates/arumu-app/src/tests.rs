@@ -477,6 +477,32 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-w");
     assert_eq!(tabs(cx), 1);
 
+    // A tab with something in it comes back, with its text, after being closed.
+    cx.simulate_keystrokes("ctrl-t");
+    let fresh = cx.read(|cx| workspace.read(cx).active_view()).unwrap();
+    cx.update(|window, cx| {
+        fresh.update(cx, |this, cx| {
+            this.editor
+                .update(cx, |e, cx| e.set_value("SELECT 'back'", window, cx))
+        })
+    });
+    cx.simulate_keystrokes("ctrl-w");
+    assert_eq!(tabs(cx), 1);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    assert_eq!(tabs(cx), 2);
+    let back = cx.read(|cx| workspace.read(cx).active_view()).unwrap();
+    assert_eq!(cx.read(|cx| back.read(cx).sql(cx)), "SELECT 'back'");
+    // Closed again for good, since nothing is left to bring back after that one.
+    cx.update(|window, cx| {
+        back.update(cx, |this, cx| {
+            this.editor.update(cx, |e, cx| e.set_value("", window, cx))
+        })
+    });
+    cx.simulate_keystrokes("ctrl-w");
+    assert_eq!(tabs(cx), 1);
+    cx.simulate_keystrokes("ctrl-shift-t");
+    assert_eq!(tabs(cx), 1);
+
     let query = cx.read(|cx| workspace.read(cx).active_view()).unwrap();
     let sql = "SELECT * FROM people;\nUPDATE people SET name = 'x';\nSELECT nope";
     cx.update(|window, cx| {

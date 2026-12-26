@@ -16,6 +16,9 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::query_view::{QueryEvent, QueryView, Shared};
 use crate::workspace::{Panel, View, Workspace};
+
+/// How many closed tabs can be brought back.
+const CLOSED_TABS_KEPT: usize = 10;
 use crate::{look, tr};
 
 const SAVE_DELAY: Duration = Duration::from_secs(1);
@@ -144,11 +147,35 @@ impl Workspace {
         self.activate(View::Query(id.to_string()), window, cx);
     }
 
+    /// Brings back the tab closed last, with its text, under a new id.
+    pub(crate) fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut saved) = self.closed_tabs.pop() else {
+            return;
+        };
+        while self.tabs.iter().any(|t| t.id == saved.id) {
+            saved.id = format!("{}1", saved.id);
+        }
+        let id = saved.id.clone();
+        self.push_tab(saved, window, cx);
+        self.activate(View::Query(id), window, cx);
+    }
+
     pub(crate) fn close_tab(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
-        self.tabs.remove(index);
+        let closed = self.tabs.remove(index);
+        // Kept, unless there was nothing in it, to bring back with Ctrl+Shift+T.
+        let query = closed.view.read(cx).sql(cx);
+        if !query.trim().is_empty() {
+            self.closed_tabs.push(SavedTab {
+                id: closed.id.clone(),
+                name: closed.name.to_string(),
+                query,
+            });
+            let surplus = self.closed_tabs.len().saturating_sub(CLOSED_TABS_KEPT);
+            self.closed_tabs.drain(..surplus);
+        }
         if self.view == View::Query(id.to_owned()) {
             let neighbour = self
                 .tabs

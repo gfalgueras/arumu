@@ -12,8 +12,8 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
 use crate::ui::choices;
 use crate::{
-    CloseTab, EditSelected, Find, FormatSql, NewTab, Reload, RunAll, RunStatement, ToggleComment,
-    tr,
+    CloseTab, EditSelected, Find, FormatSql, NewTab, Reload, ReopenTab, RunAll, RunStatement,
+    ToggleComment, tr,
 };
 
 const LANGUAGES: [(&str, &str); 5] = [
@@ -134,6 +134,7 @@ pub fn bind_keys(previous: Option<&Hotkeys>, hotkeys: &Hotkeys, cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("enter", EditSelected, Some("DataGrid")),
         KeyBinding::new("ctrl-f", Find, Some("DataGrid")),
+        KeyBinding::new("ctrl-shift-t", ReopenTab, None),
         KeyBinding::new("ctrl-/", ToggleComment, Some("QueryView")),
         KeyBinding::new("ctrl-shift-f", FormatSql, Some("QueryView")),
     ]);

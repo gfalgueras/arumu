@@ -43,6 +43,7 @@ actions!(
         RunAll,
         RunStatement,
         ToggleComment,
+        ReopenTab,
         Find,
         FormatSql,
         NewTab,
