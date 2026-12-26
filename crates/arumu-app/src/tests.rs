@@ -1382,6 +1382,19 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         })
     });
 
+    // A pinned tab goes to the front and stays when it is closed.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.add_tab(window, cx);
+            let last = this.tabs.last().unwrap().id.clone();
+            this.toggle_pin(&last, cx);
+            assert_eq!(this.tabs[0].id, last);
+            this.close_tab(&last, window, cx);
+            assert!(this.tabs.iter().any(|t| t.id == last), "a pinned tab stays");
+            this.toggle_pin(&last, cx);
+            assert!(!this.tabs[0].pinned);
+        })
+    });
     // The details of the tables open in a dialog.
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {

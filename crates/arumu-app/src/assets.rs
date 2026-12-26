@@ -8,6 +8,8 @@ gpui_kit_assets::icon_assets!(
     Extra,
     [
         Server,
+        Pin,
+        PinOff,
         Database,
         Table,
         X,
@@ -65,6 +67,8 @@ mod tests {
     fn every_icon_in_use_is_embedded() {
         for name in [
             "server",
+            "pin",
+            "pin-off",
             "database",
             "table",
             "x",

@@ -111,6 +111,8 @@ pub struct SavedTab {
     pub id: String,
     pub name: String,
     pub query: String,
+    /// Kept at the front, and not closed by accident.
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -693,6 +695,7 @@ mod tests {
                 id: "1".into(),
                 name: "n".into(),
                 query: "q".into(),
+                pinned: true,
             }],
             active_tab: "1".into(),
         };

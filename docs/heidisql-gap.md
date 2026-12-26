@@ -69,7 +69,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] D11. Word wrap and show whitespace toggles; zoom with Ctrl+= / Ctrl+- / Ctrl+0 (per tab)
 - [x] D12. Duplicate line (Ctrl+Shift+D), move line (Alt+Up/Down), select the next occurrence (Ctrl+D)
 - [x] D13. Reopen a closed tab (Ctrl+Shift+T; the last ten that had text)
-- [ ] D13b. Pin a tab
+- [x] D13b. Pin a tab (right click on a tab): it goes to the front, shows a pin and cannot be closed
 
 ## E. Tools
 

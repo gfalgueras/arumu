@@ -5,8 +5,8 @@ use std::time::Duration;
 
 use arumu_core::storage::{SavedTab, TabState};
 use gpui::{
-    AppContext as _, ClickEvent, Context, Entity, Focusable as _, IntoElement, ParentElement as _,
-    SharedString, Styled as _, Subscription, Window, px,
+    AppContext as _, ClickEvent, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, SharedString, Styled as _, Subscription, Window, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -34,6 +34,7 @@ pub(crate) struct QueryTab {
     pub(crate) id: String,
     pub(crate) name: SharedString,
     pub(crate) view: Entity<QueryView>,
+    pub(crate) pinned: bool,
     _subscription: Subscription,
 }
 
@@ -91,6 +92,7 @@ impl Workspace {
             id: saved.id,
             name: saved.name.into(),
             view,
+            pinned: saved.pinned,
             _subscription: subscription,
         });
     }
@@ -142,6 +144,7 @@ impl Workspace {
             id: id.to_string(),
             name,
             query: String::new(),
+            pinned: false,
         };
         self.push_tab(saved, window, cx);
         self.activate(View::Query(id.to_string()), window, cx);
@@ -164,6 +167,10 @@ impl Workspace {
         let Some(index) = self.tabs.iter().position(|t| t.id == id) else {
             return;
         };
+        // A pinned tab is unpinned first, so that it is not closed by mistake.
+        if self.tabs[index].pinned {
+            return;
+        }
         let closed = self.tabs.remove(index);
         // Kept, unless there was nothing in it, to bring back with Ctrl+Shift+T.
         let query = closed.view.read(cx).sql(cx);
@@ -172,6 +179,7 @@ impl Workspace {
                 id: closed.id.clone(),
                 name: closed.name.to_string(),
                 query,
+                pinned: false,
             });
             let surplus = self.closed_tabs.len().saturating_sub(CLOSED_TABS_KEPT);
             self.closed_tabs.drain(..surplus);
@@ -186,6 +194,18 @@ impl Workspace {
             self.schedule_save(cx);
             cx.notify();
         }
+    }
+
+    /// Pins a tab, which then goes to the front and cannot be closed, or lets it go again.
+    pub(crate) fn toggle_pin(&mut self, id: &str, cx: &mut Context<Self>) {
+        let Some(tab) = self.tabs.iter_mut().find(|t| t.id == id) else {
+            return;
+        };
+        tab.pinned = !tab.pinned;
+        // Pinned tabs first, each group in the order it had.
+        self.tabs.sort_by_key(|t| !t.pinned);
+        self.schedule_save(cx);
+        cx.notify();
     }
 
     pub(crate) fn rename_tab(&mut self, id: &str, name: &str, cx: &mut Context<Self>) {
@@ -262,6 +282,7 @@ impl Workspace {
                     id: tab.id.clone(),
                     name: tab.name.to_string(),
                     query: tab.view.read(cx).sql(cx),
+                    pinned: tab.pinned,
                 })
                 .collect(),
             active_tab,
@@ -311,21 +332,38 @@ impl Workspace {
             .iter()
             .enumerate()
             .map(|(index, tab)| {
-                let (id, closed) = (tab.id.clone(), tab.id.clone());
+                let (id, closed, pinning) = (tab.id.clone(), tab.id.clone(), tab.id.clone());
+                // A pinned tab shows a pin, which lets it go; the others have the cross.
+                let button = if tab.pinned {
+                    Button::new(("unpin-tab", index))
+                        .ghost()
+                        .xsmall()
+                        .icon(KitIcon::Pin)
+                        .tooltip(tr("tabs.unpin"))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.toggle_pin(&closed, cx)
+                        }))
+                } else {
+                    Button::new(("close-tab", index))
+                        .ghost()
+                        .xsmall()
+                        .icon(KitIcon::X)
+                        .tooltip(tr("tabs.close"))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            cx.stop_propagation();
+                            this.close_tab(&closed, window, cx)
+                        }))
+                };
                 Tab::new()
                     .pl_3()
                     .pr_1()
                     .label(tab.name.clone())
-                    .suffix(
-                        Button::new(("close-tab", index))
-                            .ghost()
-                            .xsmall()
-                            .icon(KitIcon::X)
-                            .tooltip(tr("tabs.close"))
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                cx.stop_propagation();
-                                this.close_tab(&closed, window, cx)
-                            })),
+                    .suffix(button)
+                    // Right click pins and unpins.
+                    .on_mouse_down(
+                        gpui::MouseButton::Right,
+                        cx.listener(move |this, _, _, cx| this.toggle_pin(&pinning, cx)),
                     )
                     .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
                         if event.click_count() == 2 {

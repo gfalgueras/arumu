@@ -322,3 +322,4 @@ schema.add_check: { en: Add check, es: Añadir restricción CHECK, ca: Afegir re
 schema.edit_check: { en: Edit check, es: Editar restricción CHECK, ca: Edita la restricció CHECK, fr: Modifier la contrainte CHECK }
 schema.check_condition: { en: Condition, es: Condición, ca: Condició, fr: Condition }
 schema.no_checks: { en: No checks found, es: No hay restricciones CHECK, ca: No hi ha restriccions CHECK, fr: Aucune contrainte CHECK }
+tabs.unpin: { en: Unpin (right click), es: Desanclar (clic derecho), ca: Desfixa (clic dret), fr: Désépingler (clic droit) }
