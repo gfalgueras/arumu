@@ -45,6 +45,11 @@ pub(crate) enum TreeAction {
     DropObject,
     /// Opens a new tab with a statement over the table.
     Generate(Template),
+    /// Closes every open database of the connection in the tree.
+    CollapseAll,
+    DisconnectAll,
+    SortByName,
+    SortBySize,
     /// Runs a `.sql` file on the database.
     RunFile,
     /// Writes some of the tables of the database to a `.sql` file.
@@ -72,6 +77,10 @@ impl TreeAction {
             TreeAction::DropTable => "tree.drop_table",
             TreeAction::ShowDefinition => "tree.show_definition",
             TreeAction::DropObject => "tree.drop_object",
+            TreeAction::CollapseAll => "tree.collapse_all",
+            TreeAction::DisconnectAll => "tree.disconnect_all",
+            TreeAction::SortByName => "tree.sort_by_name",
+            TreeAction::SortBySize => "tree.sort_by_size",
             TreeAction::RunFile => "tree.run_file",
             TreeAction::ExportDatabase => "tree.export_database",
             TreeAction::Generate(Template::Select) => "tree.generate_select",
@@ -88,9 +97,22 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
     use TreeAction::*;
     match node {
         Node::Connection { connected, .. } => vec![
-            vec![if *connected { Disconnect } else { Connect }],
+            if *connected {
+                vec![Disconnect, DisconnectAll]
+            } else {
+                vec![Connect]
+            },
             vec![Edit],
-            if *connected { vec![Refresh] } else { vec![] },
+            if *connected {
+                vec![Refresh, CollapseAll]
+            } else {
+                vec![]
+            },
+            if *connected {
+                vec![SortByName, SortBySize]
+            } else {
+                vec![]
+            },
             if *connected && manage {
                 vec![CreateDatabase]
             } else {
@@ -175,6 +197,23 @@ impl Workspace {
                 self.connect(name.clone(), true, window, cx)
             }
             (TreeAction::Disconnect, Node::Connection { name, .. }) => self.disconnect(name, cx),
+            (TreeAction::DisconnectAll, Node::Connection { .. }) => {
+                let names: Vec<String> = self.sessions.keys().cloned().collect();
+                for name in names {
+                    self.disconnect(&name, cx);
+                }
+            }
+            (TreeAction::CollapseAll, Node::Connection { name, .. }) => {
+                if let Some(session) = self.sessions.get_mut(name) {
+                    session.expanded.clear();
+                }
+                self.rebuild(cx);
+                self.schedule_save(cx);
+            }
+            (TreeAction::SortByName | TreeAction::SortBySize, Node::Connection { .. }) => {
+                self.sort_by_size = action == TreeAction::SortBySize;
+                self.rebuild(cx);
+            }
             (TreeAction::Edit, Node::Connection { name, .. }) => {
                 let original = self.connection(name).cloned();
                 self.open_form(original, None, window, cx)

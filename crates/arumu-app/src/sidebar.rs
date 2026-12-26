@@ -93,6 +93,23 @@ fn readable_size(bytes: u64) -> String {
     }
 }
 
+/// The tables in the order the tree shows them: by name, or the biggest first.
+pub(crate) fn ordered<'a>(
+    tables: impl Iterator<Item = &'a (SharedString, u64)>,
+    by_size: bool,
+) -> Vec<&'a (SharedString, u64)> {
+    let mut tables: Vec<_> = tables.collect();
+    if by_size {
+        tables.sort_by(|a, b| {
+            b.1.cmp(&a.1)
+                .then_with(|| a.0.to_lowercase().cmp(&b.0.to_lowercase()))
+        });
+    } else {
+        tables.sort_by_key(|(name, _)| name.to_lowercase());
+    }
+    tables
+}
+
 impl Workspace {
     /// Recomputes the visible lines after anything they show has changed.
     pub(crate) fn rebuild(&mut self, cx: &mut Context<Self>) {
@@ -118,9 +135,12 @@ impl Workspace {
                     expanded,
                 });
                 if let Some(tables) = session.tables.get(database).filter(|_| expanded) {
-                    let matching = tables
-                        .iter()
-                        .filter(|(table, _)| table.to_lowercase().contains(&wanted_table));
+                    let matching = ordered(
+                        tables
+                            .iter()
+                            .filter(|(table, _)| table.to_lowercase().contains(&wanted_table)),
+                        self.sort_by_size,
+                    );
                     let objects = session.objects.get(database);
                     let is_view = |table: &SharedString| {
                         objects.is_some_and(|objects| {
@@ -129,7 +149,7 @@ impl Workspace {
                                 .any(|o| o.kind == ObjectKind::View && o.name == **table)
                         })
                     };
-                    nodes.extend(matching.map(|(table, size)| Node::Table {
+                    nodes.extend(matching.into_iter().map(|(table, size)| Node::Table {
                         connection: name.clone(),
                         database: database.clone(),
                         name: table.clone(),
@@ -564,5 +584,32 @@ impl Workspace {
                     .on_key_down(cx.listener(Self::tree_key))
                     .child(tree.size_full()),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use gpui::SharedString;
+
+    use super::ordered;
+
+    #[test]
+    fn lists_tables_by_name_or_by_size() {
+        let tables: Vec<(SharedString, u64)> = vec![
+            ("pets".into(), 16),
+            ("Zebras".into(), 4096),
+            ("apples".into(), 16),
+            ("people".into(), 800),
+        ];
+        let names = |by_size| -> Vec<String> {
+            ordered(tables.iter(), by_size)
+                .into_iter()
+                .map(|(name, _)| name.to_string())
+                .collect()
+        };
+        // By name, whatever the case.
+        assert_eq!(names(false), ["apples", "people", "pets", "Zebras"]);
+        // Biggest first, and by name among those the same size.
+        assert_eq!(names(true), ["Zebras", "people", "apples", "pets"]);
     }
 }

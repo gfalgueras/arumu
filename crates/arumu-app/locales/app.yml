@@ -246,3 +246,7 @@ schema.default_null: { en: NULL, es: NULL, ca: NULL, fr: NULL }
 schema.default_text: { en: Text, es: Texto, ca: Text, fr: Texte }
 schema.default_expression_kind: { en: Expression, es: Expresión, ca: Expressió, fr: Expression }
 query.keep_going: { en: Continue after errors, es: Seguir tras un error, ca: Continuar després d'un error, fr: Continuer après une erreur }
+tree.collapse_all: { en: Collapse all, es: Contraer todo, ca: Contraure-ho tot, fr: Tout réduire }
+tree.disconnect_all: { en: Disconnect all, es: Desconectar todas, ca: Desconnectar-les totes, fr: Tout déconnecter }
+tree.sort_by_name: { en: Sort tables by name, es: Ordenar tablas por nombre, ca: Ordenar taules per nom, fr: Trier les tables par nom }
+tree.sort_by_size: { en: Sort tables by size, es: Ordenar tablas por tamaño, ca: Ordenar taules per mida, fr: Trier les tables par taille }

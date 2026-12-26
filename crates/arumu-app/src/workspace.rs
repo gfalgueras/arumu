@@ -75,6 +75,8 @@ pub struct Workspace {
     preferred: Option<String>,
     pub(crate) nodes: Vec<Node>,
     pub(crate) db_filter: Entity<InputState>,
+    /// Whether the tables of a database are listed biggest first, instead of by name.
+    pub(crate) sort_by_size: bool,
     pub(crate) table_filter: Entity<InputState>,
     /// Connection, database and table picked in the tree.
     pub(crate) selected: Option<(String, String, SharedString)>,
@@ -201,6 +203,7 @@ impl Workspace {
             preferred: session.selected_server_name.clone(),
             nodes: Vec::new(),
             db_filter,
+            sort_by_size: false,
             table_filter,
             selected: None,
             cursor: None,

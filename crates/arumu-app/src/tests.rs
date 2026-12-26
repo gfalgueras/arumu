@@ -631,6 +631,41 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         })
     });
 
+    // The tree folds, lists the tables by size, and every connection closes together.
+    let line = Node::Connection {
+        name: name.clone(),
+        connected: true,
+    };
+    let has_tables = |cx: &mut VisualTestContext| {
+        cx.read(|cx| {
+            reopened
+                .read(cx)
+                .nodes
+                .iter()
+                .any(|n| matches!(n, Node::Table { .. }))
+        })
+    };
+    assert!(has_tables(cx));
+    cx.update(|window, cx| {
+        reopened.update(cx, |this, cx| {
+            this.tree_action(&line, TreeAction::SortBySize, window, cx)
+        })
+    });
+    assert!(cx.read(|cx| reopened.read(cx).sort_by_size));
+    assert!(has_tables(cx));
+    cx.update(|window, cx| {
+        reopened.update(cx, |this, cx| {
+            this.tree_action(&line, TreeAction::CollapseAll, window, cx)
+        })
+    });
+    assert!(!has_tables(cx));
+    cx.update(|window, cx| {
+        reopened.update(cx, |this, cx| {
+            this.tree_action(&line, TreeAction::DisconnectAll, window, cx)
+        })
+    });
+    assert!(cx.read(|cx| reopened.read(cx).sessions.is_empty()));
+
     app.finish();
 }
 
