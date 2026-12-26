@@ -1,11 +1,14 @@
 //! A virtualized grid over a result set, with a menu on each cell.
 
+use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use arumu_core::{CellValue, Rows, Sort, SortDirection, Value};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
-    App, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, SharedString, Styled as _, WeakEntity, Window, div, px,
+    App, ClickEvent, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
+    IntoElement, ParentElement as _, Pixels, SharedString, StatefulInteractiveElement as _,
+    Styled as _, WeakEntity, Window, div, px,
 };
 use gpui_component::input::{Escape, Input, InputState};
 use gpui_component::menu::{ContextMenuExt as _, PopupMenu, PopupMenuItem};
@@ -47,6 +50,45 @@ pub struct Grid {
     pub editor: Option<CellEditor>,
     /// Column widths the user has dragged, for the columns of those names.
     pub widths: Option<(Vec<String>, Vec<Pixels>)>,
+    /// Rows picked together with Ctrl or Shift and a click, which the selection of the table
+    /// (one cell or one row) cannot hold.
+    pub marked: BTreeSet<usize>,
+    /// The row a range of marked rows starts from.
+    anchor: Option<usize>,
+}
+
+/// The rows marked after a click on `row`: with `toggle` (Ctrl) it is added or taken out, with
+/// `range` (Shift) every row from `anchor` to it is added, and with neither only it is left,
+/// which is no mark at all.
+pub fn marked_after(
+    marked: &BTreeSet<usize>,
+    anchor: Option<usize>,
+    row: usize,
+    toggle: bool,
+    range: bool,
+) -> BTreeSet<usize> {
+    if range {
+        let from = anchor.unwrap_or(row);
+        let mut rows = if toggle {
+            marked.clone()
+        } else {
+            BTreeSet::new()
+        };
+        rows.extend(from.min(row)..=from.max(row));
+        rows
+    } else if toggle {
+        let mut rows = marked.clone();
+        // The row the cursor was on counts as picked once another is added to it.
+        if rows.is_empty() {
+            rows.extend(anchor);
+        }
+        if !rows.remove(&row) {
+            rows.insert(row);
+        }
+        rows
+    } else {
+        BTreeSet::new()
+    }
 }
 
 impl Grid {
@@ -97,6 +139,25 @@ impl Grid {
             .collect();
         self.data = data;
         self.editor = None;
+        self.marked.clear();
+        self.anchor = None;
+    }
+
+    /// A click on a cell of `row`, with the keys held.
+    pub fn click_row(&mut self, row: usize, toggle: bool, range: bool) {
+        self.marked = marked_after(&self.marked, self.anchor, row, toggle, range);
+        if !range {
+            self.anchor = Some(row);
+        }
+    }
+
+    /// The rows an action on `row` is for: all that are marked if it is one of them.
+    pub fn rows_for(&self, row: usize) -> Vec<usize> {
+        if self.marked.contains(&row) {
+            self.marked.iter().copied().collect()
+        } else {
+            vec![row]
+        }
     }
 
     /// The whole value of a cell, as copied to the clipboard.
@@ -152,8 +213,15 @@ fn cell_menu(
     for (label, value) in delegate.quick.get(column).into_iter().flatten() {
         menu = menu.item(item(label.clone(), CellAction::Set(value.clone())));
     }
-    menu.separator()
-        .item(item(tr("edit.delete_row"), CellAction::DeleteRow))
+    let rows = delegate.rows_for(row).len();
+    let delete = if rows > 1 {
+        rust_i18n::t!("edit.delete_rows", count = rows)
+            .to_string()
+            .into()
+    } else {
+        tr("edit.delete_row")
+    };
+    menu.separator().item(item(delete, CellAction::DeleteRow))
 }
 
 fn display(value: &Value) -> Option<SharedString> {
@@ -239,12 +307,20 @@ impl TableDelegate for Grid {
         }
         // Only the cells on screen are formatted, so large results cost nothing.
         let value = self.data.rows.get(row_ix).and_then(|row| row.get(col_ix));
+        let marked = self.marked.contains(&row_ix);
         let cell = div()
             .id(("cell", row_ix << 16 | col_ix))
             .debug_selector(move || format!("cell-{row_ix}-{col_ix}"))
             .size_full()
             .flex()
-            .items_center();
+            .items_center()
+            .when(marked, |cell| cell.bg(cx.theme().primary.opacity(0.15)))
+            .on_click(cx.listener(move |table, event: &ClickEvent, _, cx| {
+                let keys = event.modifiers();
+                let toggle = keys.secondary(cx);
+                table.delegate_mut().click_row(row_ix, toggle, keys.shift);
+                cx.notify();
+            }));
         // `text-xs`, and NULL in italics and a dimmer slate, as in the Electron grid.
         let text = div().w_full().truncate().text_xs();
         let cell = cell.child(match value.and_then(display) {
@@ -264,5 +340,44 @@ impl TableDelegate for Grid {
             Some(Value::Text(text)) => text.to_string(),
             _ => String::new(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::collections::BTreeSet;
+
+    use super::marked_after;
+
+    fn rows(items: &[usize]) -> BTreeSet<usize> {
+        items.iter().copied().collect()
+    }
+
+    #[test]
+    fn marks_rows_with_ctrl_and_shift() {
+        let none = BTreeSet::new();
+        // Ctrl adds a row, and the one the cursor was on comes with it.
+        let first = marked_after(&none, Some(2), 5, true, false);
+        assert_eq!(first, rows(&[2, 5]));
+        // And takes one away again.
+        assert_eq!(marked_after(&first, Some(5), 2, true, false), rows(&[5]));
+        // Shift marks everything between the anchor and the row, whichever is first.
+        assert_eq!(
+            marked_after(&none, Some(2), 4, false, true),
+            rows(&[2, 3, 4])
+        );
+        assert_eq!(
+            marked_after(&none, Some(4), 2, false, true),
+            rows(&[2, 3, 4])
+        );
+        // Both together keep what was marked.
+        assert_eq!(
+            marked_after(&rows(&[9]), Some(2), 3, true, true),
+            rows(&[2, 3, 9])
+        );
+        // Without a key the marks are gone.
+        assert!(marked_after(&first, Some(2), 7, false, false).is_empty());
+        // A range with no anchor is the row alone.
+        assert_eq!(marked_after(&none, None, 6, false, true), rows(&[6]));
     }
 }

@@ -190,3 +190,4 @@ tree.create_table: { en: New table…, es: Nueva tabla…, ca: Nova taula…, fr
 tree.alter_database: { en: Change collation…, es: Cambiar cotejamiento…, ca: Canviar el cotejament…, fr: Modifier l'interclassement… }
 tree.show_definition: { en: Show definition, es: Ver definición, ca: Veure la definició, fr: Voir la définition }
 tree.drop_object: { en: Drop, es: Eliminar, ca: Eliminar, fr: Supprimer }
+edit.delete_rows: { en: "Delete %{count} rows", es: "Eliminar %{count} filas", ca: "Eliminar %{count} files", fr: "Supprimer %{count} lignes" }

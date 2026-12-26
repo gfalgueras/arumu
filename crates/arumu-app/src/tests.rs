@@ -240,7 +240,7 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
             key: vec![("id".into(), Value::text("3"))],
         };
         data.update(cx, |_, cx| {
-            let request = (driver.clone(), db.clone(), "people".into(), edit);
+            let request = (driver.clone(), db.clone(), "people".into(), vec![edit]);
             crate::data_view::DataView::apply(request, window, cx)
         })
     });
@@ -1051,6 +1051,85 @@ fn copy_rename_empty_and_drop_tables_from_the_tree(cx: &mut TestAppContext) {
                 && structure.read(cx).structure.columns.len() == 1
         })
     });
+    app.finish();
+}
+
+#[gpui::test]
+fn delete_the_rows_marked_with_the_keyboard_and_a_click(cx: &mut TestAppContext) {
+    let Some(app) = start(cx, "arumu_ui_marked") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let (name, db) = (app.name.clone(), app.db.clone());
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.toggle_database(name.clone(), db.clone(), window, cx);
+            this.open_table(name.clone(), db.clone(), "people".into(), window, cx);
+        })
+    });
+    let data = cx.read(|cx| workspace.read(cx).data.clone());
+    wait(cx, "the rows", |cx| {
+        cx.read(|cx| {
+            !data.read(cx).loading && data.read(cx).grid.read(cx).delegate().data.rows.len() == 3
+        })
+    });
+    let marked = |cx: &mut VisualTestContext| -> Vec<usize> {
+        cx.read(|cx| {
+            data.read(cx)
+                .grid
+                .read(cx)
+                .delegate()
+                .marked
+                .iter()
+                .copied()
+                .collect()
+        })
+    };
+
+    // Ctrl and click marks the first row and the third; the menu then speaks of both.
+    let ctrl = Modifiers {
+        control: true,
+        ..Default::default()
+    };
+    let first = cx.debug_bounds("cell-0-1").expect("the cell is drawn");
+    cx.simulate_click(first.center(), Modifiers::default());
+    let third = cx.debug_bounds("cell-2-1").expect("the cell is drawn");
+    cx.simulate_click(third.center(), ctrl);
+    assert_eq!(marked(cx), [0, 2]);
+    let rows = cx.read(|cx| data.read(cx).grid.read(cx).delegate().rows_for(2));
+    assert_eq!(rows, [0, 2]);
+    // A plain click on another cell leaves no marks.
+    let middle = cx.debug_bounds("cell-1-1").expect("the cell is drawn");
+    cx.simulate_click(middle.center(), Modifiers::default());
+    assert!(marked(cx).is_empty());
+    // Shift and click marks the range from the row clicked last.
+    cx.simulate_click(
+        third.center(),
+        Modifiers {
+            shift: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(marked(cx), [1, 2]);
+    cx.simulate_click(first.center(), ctrl);
+    assert_eq!(marked(cx), [0, 1, 2]);
+    cx.simulate_click(middle.center(), ctrl);
+    assert_eq!(marked(cx), [0, 2]);
+
+    // Deleting from one of them deletes both.
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.skip_delete = true;
+            this.act(crate::grid::CellAction::DeleteRow, 0, 1, window, cx)
+        })
+    });
+    wait(cx, "the rows to go", |cx| {
+        cx.read(|cx| {
+            let data = data.read(cx);
+            !data.loading && data.grid.read(cx).delegate().data.rows.len() == 1
+        })
+    });
+    assert!(marked(cx).is_empty());
     app.finish();
 }
 

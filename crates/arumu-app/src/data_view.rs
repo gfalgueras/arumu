@@ -142,7 +142,11 @@ impl DataView {
                 });
             },
         );
-        let grid = cx.new(|cx| TableState::new(delegate, window, cx).cell_selectable(true));
+        let grid = cx.new(|cx| {
+            TableState::new(delegate, window, cx)
+                .cell_selectable(true)
+                .select_on_modifier_click(false)
+        });
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(tr("data.filter")));
         let filters = cx.new(|_| FilterBar::default());
         let subscriptions = vec![
@@ -496,7 +500,7 @@ impl DataView {
         });
     }
 
-    fn act(
+    pub(crate) fn act(
         &mut self,
         action: CellAction,
         row: usize,
@@ -522,10 +526,20 @@ impl DataView {
                     _ => window.push_notification(Notification::warning(tr("data.no_key")), cx),
                 }
             }
-            CellAction::DeleteRow => match self.key_of(row, cx) {
-                Some(key) => self.confirm(RowEdit::Delete { key }, window, cx),
-                None => window.push_notification(Notification::warning(tr("data.no_key")), cx),
-            },
+            CellAction::DeleteRow => {
+                let rows = self.grid.read(cx).delegate().rows_for(row);
+                let keys: Option<Vec<_>> = rows.iter().map(|&row| self.key_of(row, cx)).collect();
+                match keys {
+                    Some(keys) => {
+                        let edits = keys
+                            .into_iter()
+                            .map(|key| RowEdit::Delete { key })
+                            .collect();
+                        self.confirm_all(edits, window, cx)
+                    }
+                    None => window.push_notification(Notification::warning(tr("data.no_key")), cx),
+                }
+            }
         }
     }
 
@@ -604,21 +618,36 @@ impl DataView {
 
     /// Shows the statement and runs it once accepted.
     pub(crate) fn confirm(&mut self, edit: RowEdit, window: &mut Window, cx: &mut Context<Self>) {
+        self.confirm_all(vec![edit], window, cx)
+    }
+
+    /// As [`DataView::confirm`] for several edits, which are shown together and run in order,
+    /// the first failure stopping the rest.
+    pub(crate) fn confirm_all(
+        &mut self,
+        edits: Vec<RowEdit>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(source) = &self.source else { return };
         let driver = source.driver.clone();
         let (database, table) = (source.database.clone(), source.table.clone());
-        let deletes = matches!(edit, RowEdit::Delete { .. });
+        let deletes = edits.iter().all(|e| matches!(e, RowEdit::Delete { .. }));
         let skip = if deletes {
             self.skip_delete
         } else {
             self.skip_update
         };
         if skip {
-            Self::apply((driver, database, table, edit), window, cx);
+            Self::apply((driver, database, table, edits), window, cx);
             return;
         }
-        let preview: SharedString = match driver.preview_row_edit(&database, &table, &edit) {
-            Ok(sql) => sql.into(),
+        let previews: Result<Vec<String>, _> = edits
+            .iter()
+            .map(|edit| driver.preview_row_edit(&database, &table, edit))
+            .collect();
+        let preview: SharedString = match previews {
+            Ok(sql) => sql.join("\n").into(),
             Err(error) => {
                 window.push_notification(Notification::error(error.to_string()), cx);
                 return;
@@ -637,12 +666,12 @@ impl DataView {
                     window.refresh();
                 });
             let dont_ask = dont_ask.clone();
-            let (view, driver, database, table, edit) = (
+            let (view, driver, database, table, edits) = (
                 view.clone(),
                 driver.clone(),
                 database.clone(),
                 table.clone(),
-                edit.clone(),
+                edits.clone(),
             );
             dialog.title(tr("edit.confirm")).w(px(640.)).child(
                 v_flex()
@@ -674,7 +703,7 @@ impl DataView {
                                         driver.clone(),
                                         database.clone(),
                                         table.clone(),
-                                        edit.clone(),
+                                        edits.clone(),
                                     );
                                     let _ = view.update(cx, |this, cx| {
                                         if dont_ask.get() && deletes {
@@ -692,17 +721,21 @@ impl DataView {
     }
 
     pub(crate) fn apply(
-        (driver, database, table, edit): (Connection, String, String, RowEdit),
+        (driver, database, table, edits): (Connection, String, String, Vec<RowEdit>),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let deletes = matches!(edit, RowEdit::Delete { .. });
+        let deletes = edits.iter().all(|e| matches!(e, RowEdit::Delete { .. }));
         cx.spawn_in(window, async move |this, cx| {
-            let result =
-                backend::run(async move { driver.apply_row_edit(&database, &table, &edit).await })
-                    .await;
+            let result = backend::run(async move {
+                for edit in &edits {
+                    driver.apply_row_edit(&database, &table, edit).await?;
+                }
+                Ok(())
+            })
+            .await;
             let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(_) => {
+                Ok(()) => {
                     // Another row is about to take the place of the deleted one.
                     if deletes {
                         this.grid.update(cx, |grid, cx| grid.clear_selection(cx));
