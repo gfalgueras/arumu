@@ -16,10 +16,10 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] A8. Rename table
 - [x] A9. Duplicate table (structure only, or with data)
 - [x] A10. Create new table
-- [ ] A11. Views in the tree: list, open data, show CREATE, drop
-- [ ] A12. Stored procedures and functions in the tree: list, show CREATE, drop
-- [ ] A13. Triggers in the tree: list, show CREATE, drop
-- [ ] A14. Events in the tree (MySQL): list, show CREATE, drop
+- [x] A11. Views in the tree: list, open data, show CREATE, drop
+- [x] A12. Stored procedures and functions in the tree: list, show CREATE, drop
+- [x] A13. Triggers in the tree: list, show CREATE, drop
+- [x] A14. Events in the tree (MySQL): list, show CREATE, drop
 - [ ] A15. Create and edit views, routines, triggers and events from SQL text
 - [ ] A16. Table kind icons and details (rows, engine, created, updated, comment) in a database tab
 - [ ] A17. Sort tree by name or size; collapse all

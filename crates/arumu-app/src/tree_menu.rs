@@ -1,14 +1,17 @@
 //! The right-click menu of the tree, and what its entries do.
 
-use arumu_core::CancelHandle;
-use gpui::{AppContext as _, ClipboardItem, Context, ParentElement as _, WeakEntity, Window, px};
+use arumu_core::{CancelHandle, DbObject, ObjectKind};
+use gpui::{
+    AppContext as _, ClipboardItem, Context, ParentElement as _, SharedString, WeakEntity, Window,
+    px,
+};
 use gpui_component::WindowExt as _;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 
 use crate::object_forms::{DatabaseForm, Run, TableName, TableNameForm};
 use crate::sidebar::Node;
-use crate::ui::{confirm, notify_error};
+use crate::ui::{confirm, notify_error, show_sql};
 use crate::workspace::{View, Workspace};
 use crate::{backend, tr};
 
@@ -34,6 +37,9 @@ pub(crate) enum TreeAction {
     DuplicateTable,
     TruncateTable,
     DropTable,
+    /// Shows the statement that creates a view, routine, trigger or event.
+    ShowDefinition,
+    DropObject,
 }
 
 impl TreeAction {
@@ -55,6 +61,8 @@ impl TreeAction {
             TreeAction::DuplicateTable => "tree.duplicate_table",
             TreeAction::TruncateTable => "tree.truncate_table",
             TreeAction::DropTable => "tree.drop_table",
+            TreeAction::ShowDefinition => "tree.show_definition",
+            TreeAction::DropObject => "tree.drop_object",
         })
     }
 }
@@ -84,6 +92,17 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
                 vec![]
             },
             if manage { vec![DropDatabase] } else { vec![] },
+        ],
+        Node::Table { view: true, .. } => vec![
+            vec![OpenData, OpenStructure],
+            vec![CopyName, ShowDefinition, CopyCreate],
+            vec![DropObject],
+            vec![Refresh],
+        ],
+        Node::Object { .. } => vec![
+            vec![ShowDefinition, CopyCreate],
+            vec![CopyName],
+            vec![DropObject],
         ],
         Node::Table { .. } => vec![
             vec![OpenData, OpenStructure],
@@ -219,6 +238,16 @@ impl Workspace {
             (TreeAction::CopyName, Node::Table { name, .. }) => {
                 self.copy(name.to_string(), window, cx)
             }
+            (TreeAction::CopyName, Node::Object { object, .. }) => {
+                self.copy(object.name.clone(), window, cx)
+            }
+            (
+                TreeAction::ShowDefinition | TreeAction::CopyCreate,
+                Node::Table { view: true, .. } | Node::Object { .. },
+            ) => self.object_definition(node, action, window, cx),
+            (TreeAction::DropObject, Node::Table { view: true, .. } | Node::Object { .. }) => {
+                self.drop_object(node, window, cx)
+            }
             (
                 TreeAction::CopyCreate,
                 Node::Table {
@@ -248,6 +277,94 @@ impl Workspace {
             }
             _ => {}
         }
+    }
+
+    /// What a line stands for, when it is a view, routine, trigger or event.
+    fn object_of(node: &Node) -> Option<(String, String, DbObject)> {
+        match node {
+            Node::Table {
+                connection,
+                database,
+                name,
+                view: true,
+                ..
+            } => Some((
+                connection.clone(),
+                database.clone(),
+                DbObject {
+                    kind: ObjectKind::View,
+                    name: name.to_string(),
+                    detail: None,
+                },
+            )),
+            Node::Object {
+                connection,
+                database,
+                object,
+            } => Some((connection.clone(), database.clone(), object.clone())),
+            _ => None,
+        }
+    }
+
+    /// Reads the statement that creates an object, to show it or copy it.
+    fn object_definition(
+        &mut self,
+        node: &Node,
+        action: TreeAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some((connection, database, object)) = Self::object_of(node) else {
+            return;
+        };
+        let Some(session) = self.sessions.get(&connection) else {
+            return;
+        };
+        let driver = session.driver.clone();
+        let title: SharedString = format!("{} {}", object.kind.keyword(), object.name).into();
+        cx.spawn_in(window, async move |this, cx| {
+            let result =
+                backend::run(async move { driver.object_definition(&database, &object).await })
+                    .await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(sql) if action == TreeAction::CopyCreate => this.copy(sql, window, cx),
+                Ok(sql) => show_sql(window, cx, title, sql),
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
+    }
+
+    /// Asks, showing the statement, and drops a view, routine, trigger or event.
+    fn drop_object(&mut self, node: &Node, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((connection, database, object)) = Self::object_of(node) else {
+            return;
+        };
+        let Some(session) = self.sessions.get(&connection) else {
+            return;
+        };
+        let sql = match session.driver.drop_object_sql(&database, &object) {
+            Ok(sql) => sql,
+            Err(error) => return notify_error(window, cx, error),
+        };
+        let workspace = cx.weak_entity();
+        let statement = sql.clone();
+        confirm(
+            window,
+            cx,
+            tr("tree.drop_object"),
+            Some(sql.into()),
+            tr("tree.drop"),
+            move |window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    if object.kind == ObjectKind::View {
+                        this.forget_table(&connection, &database, &object.name, cx);
+                    }
+                    let database = Some(database.clone());
+                    this.run_script(&connection, database, vec![statement.clone()], window, cx)
+                });
+            },
+        );
     }
 
     /// Asks for the name of a new database and creates it.
@@ -626,6 +743,7 @@ mod tests {
             database: "d".into(),
             name: "t".into(),
             size: 0,
+            view: false,
         };
         let all: Vec<TreeAction> = actions(&table, true, true).into_iter().flatten().collect();
         assert!(all.contains(&TreeAction::CopyCreate));

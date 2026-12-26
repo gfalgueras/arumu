@@ -5,6 +5,7 @@
 use super::Syntax;
 use crate::driver::Dialect;
 use crate::error::{Error, Result};
+use crate::types::{DbObject, ObjectKind};
 
 /// A character set or collation name goes in the statement as it is, so it must be one word.
 fn word(value: &str) -> Result<&str> {
@@ -92,6 +93,50 @@ pub fn alter_database<D: Dialect + ?Sized>(
             "PostgreSQL cannot change the encoding of a database".into(),
         )),
         Syntax::Sqlite => no_databases(),
+    }
+}
+
+/// Drops a view, routine, trigger or event.
+pub fn drop_object<D: Dialect + ?Sized>(
+    dialect: &D,
+    database: &str,
+    object: &DbObject,
+) -> Result<String> {
+    named("an object", &object.name)?;
+    let keyword = object.kind.keyword();
+    let name = &object.name;
+    match dialect.syntax() {
+        Syntax::MySql => Ok(format!(
+            "DROP {keyword} {}.{}",
+            dialect.escape_identifier(database),
+            dialect.escape_identifier(name)
+        )),
+        Syntax::Postgres => {
+            let schema = dialect.escape_identifier(crate::postgres::SCHEMA);
+            let name_in_schema = format!("{schema}.{}", dialect.escape_identifier(name));
+            Ok(match object.kind {
+                ObjectKind::View => format!("DROP VIEW {name_in_schema}"),
+                ObjectKind::Procedure | ObjectKind::Function => format!(
+                    "DROP {keyword} {name_in_schema}({})",
+                    object.detail.as_deref().unwrap_or_default()
+                ),
+                ObjectKind::Trigger => format!(
+                    "DROP TRIGGER {} ON {schema}.{}",
+                    dialect.escape_identifier(name),
+                    dialect.escape_identifier(object.detail.as_deref().unwrap_or_default())
+                ),
+                ObjectKind::Event => {
+                    return Err(Error::Invalid("PostgreSQL has no events".into()));
+                }
+            })
+        }
+        Syntax::Sqlite => match object.kind {
+            ObjectKind::View | ObjectKind::Trigger => Ok(format!(
+                "DROP {keyword} {}",
+                dialect.escape_identifier(name)
+            )),
+            _ => Err(Error::Invalid(format!("SQLite has no {keyword}s"))),
+        },
     }
 }
 

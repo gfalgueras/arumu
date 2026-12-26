@@ -3,8 +3,8 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use arumu_core::Connection;
 use arumu_core::storage::{SavedConnection, SessionState, Settings, Storage};
+use arumu_core::{Connection, DbObject};
 use gpui::{
     AppContext as _, Context, Entity, FocusHandle, InteractiveElement as _, IntoElement,
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
@@ -41,6 +41,8 @@ pub(crate) struct Session {
     /// Name and size on disk, loaded when a database is expanded.
     pub(crate) tables: HashMap<String, Vec<(SharedString, u64)>>,
     pub(crate) expanded: HashSet<String>,
+    /// Views, routines, triggers and events, loaded with the tables.
+    pub(crate) objects: HashMap<String, Vec<DbObject>>,
 }
 
 /// What fills the main area.
@@ -394,6 +396,7 @@ impl Workspace {
                                 databases,
                                 tables: HashMap::new(),
                                 expanded: HashSet::new(),
+                                objects: HashMap::new(),
                             },
                         );
                         if interactive || preferred || this.target.is_none() {
@@ -502,11 +505,18 @@ impl Workspace {
         let driver = session.driver.clone();
         cx.spawn_in(window, async move |this, cx| {
             let wanted = database.clone();
+            let listed = driver.clone();
             let response = backend::run(async move { driver.tables(&wanted).await }).await;
+            let other = database.clone();
+            // Views and the rest are an addition: where they cannot be read, the tables show.
+            let objects = backend::run(async move { listed.objects(&other).await })
+                .await
+                .unwrap_or_default();
             let _ = this.update(cx, |this, cx| {
                 match response {
                     Ok(tables) => {
                         if let Some(session) = this.sessions.get_mut(&connection) {
+                            session.objects.insert(database.clone(), objects);
                             let names = tables
                                 .into_iter()
                                 .map(|t| (t.name.into(), t.size_bytes))

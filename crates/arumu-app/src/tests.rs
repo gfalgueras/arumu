@@ -825,6 +825,7 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         database: "main".into(),
         name: "notes".into(),
         size: 0,
+        view: false,
     };
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
@@ -953,6 +954,7 @@ fn copy_rename_empty_and_drop_tables_from_the_tree(cx: &mut TestAppContext) {
         database: db.clone(),
         name: table.to_owned().into(),
         size: 0,
+        view: false,
     };
     let accept = |cx: &mut VisualTestContext| {
         cx.run_until_parked();
@@ -1048,6 +1050,103 @@ fn copy_rename_empty_and_drop_tables_from_the_tree(cx: &mut TestAppContext) {
                 && !structure.read(cx).loading
                 && structure.read(cx).structure.columns.len() == 1
         })
+    });
+    app.finish();
+}
+
+#[gpui::test]
+fn views_routines_and_triggers_show_in_the_tree(cx: &mut TestAppContext) {
+    let Some(app) = start(cx, "arumu_ui_objects") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let (name, db, driver) = (app.name.clone(), app.db.clone(), app.driver.clone());
+    execute(
+        cx,
+        &driver,
+        vec![
+            format!("CREATE VIEW {db}.names AS SELECT name FROM {db}.people"),
+            format!("CREATE PROCEDURE {db}.hello() SELECT 1"),
+            format!(
+                "CREATE TRIGGER {db}.noted BEFORE INSERT ON {db}.people FOR EACH ROW SET NEW.name = 'x'"
+            ),
+        ],
+    );
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.toggle_database(name.clone(), db.clone(), window, cx)
+        })
+    });
+    let kinds = |cx: &mut VisualTestContext| -> Vec<String> {
+        cx.read(|cx| {
+            workspace
+                .read(cx)
+                .nodes
+                .iter()
+                .filter_map(|node| match node {
+                    Node::Table { name, view, .. } => {
+                        Some(format!("{}{name}", if *view { "view:" } else { "table:" }))
+                    }
+                    Node::Object { object, .. } => Some(format!(
+                        "{}:{}",
+                        object.kind.keyword().to_lowercase(),
+                        object.name
+                    )),
+                    _ => None,
+                })
+                .collect()
+        })
+    };
+    wait(cx, "the objects", |cx| {
+        kinds(cx)
+            == [
+                "view:names",
+                "table:people",
+                "procedure:hello",
+                "trigger:noted",
+            ]
+    });
+    let node = |cx: &mut VisualTestContext, kind: &str| {
+        cx.read(|cx| {
+            workspace
+                .read(cx)
+                .nodes
+                .iter()
+                .find(|node| match node {
+                    Node::Table { view, .. } => kind == "view" && *view,
+                    Node::Object { object, .. } => object.kind.keyword().to_lowercase() == kind,
+                    _ => false,
+                })
+                .cloned()
+                .unwrap()
+        })
+    };
+
+    // The definition of a view is copied, and a procedure is dropped after asking.
+    let view = node(cx, "view");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&view, TreeAction::CopyCreate, window, cx)
+        })
+    });
+    wait(cx, "the definition", |cx| {
+        cx.read(|cx| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .is_some_and(|text| text.to_uppercase().contains("VIEW") && text.contains("names"))
+        })
+    });
+    let procedure = node(cx, "procedure");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&procedure, TreeAction::DropObject, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    let accept = cx.debug_bounds("accept").expect("the question is asked");
+    cx.simulate_click(accept.center(), Modifiers::default());
+    wait(cx, "the procedure to go", |cx| {
+        kinds(cx) == ["view:names", "table:people", "trigger:noted"]
     });
     app.finish();
 }

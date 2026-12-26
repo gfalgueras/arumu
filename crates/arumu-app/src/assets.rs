@@ -21,7 +21,11 @@ gpui_kit_assets::icon_assets!(
         Zap,
         Key,
         Copy,
-        CircleAlert
+        CircleAlert,
+        Eye,
+        Cog,
+        SquareFunction,
+        CalendarClock
     ]
 );
 
@@ -67,6 +71,10 @@ mod tests {
             "key",
             "copy",
             "circle-alert",
+            "eye",
+            "cog",
+            "square-function",
+            "calendar-clock",
             "plus",
             "refresh-cw",
             "settings",

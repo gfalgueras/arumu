@@ -188,3 +188,5 @@ tree.truncate: { en: Empty, es: Vaciar, ca: Buidar, fr: Vider }
 tree.copy_data: { en: Copy the rows too, es: Copiar también las filas, ca: Copiar també les files, fr: Copier aussi les lignes }
 tree.create_table: { en: New table…, es: Nueva tabla…, ca: Nova taula…, fr: Nouvelle table… }
 tree.alter_database: { en: Change collation…, es: Cambiar cotejamiento…, ca: Canviar el cotejament…, fr: Modifier l'interclassement… }
+tree.show_definition: { en: Show definition, es: Ver definición, ca: Veure la definició, fr: Voir la définition }
+tree.drop_object: { en: Drop, es: Eliminar, ca: Eliminar, fr: Supprimer }

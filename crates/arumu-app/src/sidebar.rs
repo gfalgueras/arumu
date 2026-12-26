@@ -11,8 +11,10 @@ use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
+use crate::tree_menu::TreeAction;
 use crate::workspace::Workspace;
 use crate::{look, tr};
+use arumu_core::{DbObject, ObjectKind};
 
 /// One visible line of the tree.
 #[derive(Clone)]
@@ -31,6 +33,14 @@ pub(crate) enum Node {
         database: String,
         name: SharedString,
         size: u64,
+        /// A view, which is browsed like a table.
+        view: bool,
+    },
+    /// A routine, trigger or event.
+    Object {
+        connection: String,
+        database: String,
+        object: DbObject,
     },
 }
 
@@ -53,6 +63,16 @@ impl Node {
                 connection.clone(),
                 Some(database.clone()),
                 Some(name.clone()),
+            ),
+            Node::Object {
+                connection,
+                database,
+                object,
+            } => (
+                connection.clone(),
+                Some(database.clone()),
+                // Not the name alone: a trigger may be named like a table.
+                Some(format!("{}:{}", object.kind.keyword(), object.name).into()),
             ),
         }
     }
@@ -101,11 +121,35 @@ impl Workspace {
                     let matching = tables
                         .iter()
                         .filter(|(table, _)| table.to_lowercase().contains(&wanted_table));
+                    let objects = session.objects.get(database);
+                    let is_view = |table: &SharedString| {
+                        objects.is_some_and(|objects| {
+                            objects
+                                .iter()
+                                .any(|o| o.kind == ObjectKind::View && o.name == **table)
+                        })
+                    };
                     nodes.extend(matching.map(|(table, size)| Node::Table {
                         connection: name.clone(),
                         database: database.clone(),
                         name: table.clone(),
                         size: *size,
+                        view: is_view(table),
+                    }));
+                    // Routines, triggers and events come after the tables, grouped by kind.
+                    let mut others: Vec<&DbObject> = objects
+                        .into_iter()
+                        .flatten()
+                        .filter(|o| {
+                            o.kind != ObjectKind::View
+                                && o.name.to_lowercase().contains(&wanted_table)
+                        })
+                        .collect();
+                    others.sort_by_key(|o| (o.kind as u8, o.name.clone()));
+                    nodes.extend(others.into_iter().map(|object| Node::Object {
+                        connection: name.clone(),
+                        database: database.clone(),
+                        object: object.clone(),
                     }));
                 }
             }
@@ -186,7 +230,9 @@ impl Workspace {
         let menu_node = node.clone();
         let manage = match &node {
             Node::Connection { name, .. } => name,
-            Node::Database { connection, .. } | Node::Table { connection, .. } => connection,
+            Node::Database { connection, .. }
+            | Node::Table { connection, .. }
+            | Node::Object { connection, .. } => connection,
         };
         let manage = self
             .sessions
@@ -196,7 +242,9 @@ impl Workspace {
             .sessions
             .get(match &node {
                 Node::Connection { name, .. } => name,
-                Node::Database { connection, .. } | Node::Table { connection, .. } => connection,
+                Node::Database { connection, .. }
+                | Node::Table { connection, .. }
+                | Node::Object { connection, .. } => connection,
             })
             .is_some_and(|s| s.driver.can_alter_database());
         let row = h_flex()
@@ -339,6 +387,7 @@ impl Workspace {
                 database,
                 name,
                 size,
+                view,
             } => {
                 let selected = self
                     .selected
@@ -380,7 +429,11 @@ impl Workspace {
                             .w(relative(share))
                             .bg(look::blue(cx).opacity(0.1))
                     }))
-                    .child(icon(KitIcon::Table, if compact { 11. } else { 14. }, table))
+                    .child(icon(
+                        if view { KitIcon::Eye } else { KitIcon::Table },
+                        if compact { 11. } else { 14. },
+                        table,
+                    ))
                     .child(div().flex_1().truncate().child(name.clone()))
                     // Zero where the engine does not report sizes.
                     .children((size > 0).then(|| {
@@ -399,6 +452,43 @@ impl Workspace {
                         );
                         this.point_at(key.clone(), window, cx);
                     }))
+            }
+            Node::Object {
+                connection,
+                database,
+                object,
+            } => {
+                let kind = object.kind;
+                let at_cursor = self.cursor.as_ref() == Some(&key);
+                let row = if at_cursor { row.bg(active) } else { row };
+                let (symbol, color) = match kind {
+                    ObjectKind::View => (KitIcon::Eye, look::slate(cx)),
+                    ObjectKind::Procedure => (KitIcon::Cog, look::emerald(cx)),
+                    ObjectKind::Function => (KitIcon::SquareFunction, look::emerald(cx)),
+                    ObjectKind::Trigger => (KitIcon::Zap, look::gold(cx)),
+                    ObjectKind::Event => (KitIcon::CalendarClock, look::purple(cx)),
+                };
+                let line = Node::Object {
+                    connection,
+                    database,
+                    object: object.clone(),
+                };
+                row.pl(px(if compact { 28. } else { 40. }))
+                    .child(icon(symbol, if compact { 11. } else { 14. }, color))
+                    .child(
+                        div()
+                            .flex_1()
+                            .truncate()
+                            .child(SharedString::from(object.name.clone())),
+                    )
+                    .on_click(
+                        cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
+                            this.point_at(key.clone(), window, cx);
+                            if event.click_count() >= 2 {
+                                this.tree_action(&line, TreeAction::ShowDefinition, window, cx);
+                            }
+                        }),
+                    )
             }
         };
         element.context_menu(move |menu, _, _| {

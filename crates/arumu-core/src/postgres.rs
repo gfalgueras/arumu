@@ -16,9 +16,9 @@ use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TypeFamily};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
-    Admin, CancelHandle, ColumnInfo, ConnectionConfig, Dialect, Driver, Error, ForeignKey,
-    IndexInfo, IndexKind, Position, QueryOutput, Result, RowEdit, Rows, SchemaChange,
-    SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
+    Admin, CancelHandle, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver, Error,
+    ForeignKey, IndexInfo, IndexKind, ObjectKind, Position, QueryOutput, Result, RowEdit, Rows,
+    SchemaChange, SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
 };
 
 pub(crate) const SCHEMA: &str = "public";
@@ -603,6 +603,87 @@ impl Admin for PostgresDriver {
     }
 
     /// PostgreSQL keeps no `CREATE` text, so it is written from the catalog.
+    async fn objects(&self, database: &str) -> Result<Vec<DbObject>> {
+        let schema = self.escape_literal(SCHEMA);
+        let queries = [
+            (
+                ObjectKind::View,
+                format!(
+                    "SELECT c.relname, NULL FROM pg_class c \
+                     JOIN pg_namespace n ON n.oid = c.relnamespace \
+                     WHERE n.nspname = {schema} AND c.relkind = 'v' ORDER BY c.relname"
+                ),
+            ),
+            (
+                ObjectKind::Function,
+                format!(
+                    "SELECT p.proname, pg_get_function_identity_arguments(p.oid) FROM pg_proc p \
+                     JOIN pg_namespace n ON n.oid = p.pronamespace \
+                     WHERE n.nspname = {schema} AND p.prokind = 'f' ORDER BY p.proname"
+                ),
+            ),
+            (
+                ObjectKind::Procedure,
+                format!(
+                    "SELECT p.proname, pg_get_function_identity_arguments(p.oid) FROM pg_proc p \
+                     JOIN pg_namespace n ON n.oid = p.pronamespace \
+                     WHERE n.nspname = {schema} AND p.prokind = 'p' ORDER BY p.proname"
+                ),
+            ),
+            (
+                ObjectKind::Trigger,
+                format!(
+                    "SELECT t.tgname, c.relname FROM pg_trigger t \
+                     JOIN pg_class c ON c.oid = t.tgrelid \
+                     JOIN pg_namespace n ON n.oid = c.relnamespace \
+                     WHERE n.nspname = {schema} AND NOT t.tgisinternal ORDER BY t.tgname"
+                ),
+            ),
+        ];
+        let mut found = Vec::new();
+        for (kind, sql) in queries {
+            for row in self.catalog(database, &sql).await? {
+                found.push(DbObject {
+                    kind,
+                    name: text(row.first()),
+                    detail: (kind != ObjectKind::View).then(|| text(row.get(1))),
+                });
+            }
+        }
+        Ok(found)
+    }
+
+    async fn object_definition(&self, database: &str, object: &DbObject) -> Result<String> {
+        let (schema, name) = (
+            self.escape_literal(SCHEMA),
+            self.escape_literal(&object.name),
+        );
+        let detail = self.escape_literal(object.detail.as_deref().unwrap_or_default());
+        let sql = match object.kind {
+            ObjectKind::View => format!(
+                "SELECT 'CREATE OR REPLACE VIEW ' || quote_ident(n.nspname) || '.' || \
+                 quote_ident(c.relname) || E' AS\\n' || pg_get_viewdef(c.oid, true) \
+                 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = {schema} AND c.relname = {name} AND c.relkind = 'v'"
+            ),
+            ObjectKind::Function | ObjectKind::Procedure => format!(
+                "SELECT pg_get_functiondef(p.oid) FROM pg_proc p \
+                 JOIN pg_namespace n ON n.oid = p.pronamespace \
+                 WHERE n.nspname = {schema} AND p.proname = {name} \
+                 AND pg_get_function_identity_arguments(p.oid) = {detail}"
+            ),
+            ObjectKind::Trigger => format!(
+                "SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t \
+                 JOIN pg_class c ON c.oid = t.tgrelid \
+                 JOIN pg_namespace n ON n.oid = c.relnamespace \
+                 WHERE n.nspname = {schema} AND t.tgname = {name} AND c.relname = {detail}"
+            ),
+            ObjectKind::Event => return Err(Error::Invalid("PostgreSQL has no events".into())),
+        };
+        let rows = self.catalog(database, &sql).await?;
+        Ok(text(rows.first().and_then(|r| r.first())))
+    }
+
     async fn create_statement(&self, database: &str, table: &str) -> Result<String> {
         let mut lines: Vec<String> = self
             .columns(database, table)

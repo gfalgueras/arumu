@@ -12,9 +12,9 @@ use rusqlite::{Connection, params_from_iter};
 use crate::admin::{Cancellation, TypeFamily};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
-    Admin, CancelHandle, ColumnInfo, ConnectionConfig, Dialect, Driver, Error, ForeignKey,
-    IndexInfo, IndexKind, QueryOutput, Result, RowEdit, Rows, SchemaChange, SortDirection,
-    StatementRun, TableInfo, TablePage, TableQuery, Value, log,
+    Admin, CancelHandle, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver, Error,
+    ForeignKey, IndexInfo, IndexKind, ObjectKind, QueryOutput, Result, RowEdit, Rows, SchemaChange,
+    SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
 };
 
 /// The only database a connection shows.
@@ -382,6 +382,42 @@ impl Admin for SqliteDriver {
                 }
             }
             Ok(keys)
+        })
+        .await
+    }
+
+    async fn objects(&self, _database: &str) -> Result<Vec<DbObject>> {
+        self.with(|conn| {
+            let sql = "SELECT type, name, tbl_name FROM sqlite_master \
+                       WHERE type IN ('view', 'trigger') ORDER BY name";
+            Ok(rows(conn, sql, &[])?
+                .iter()
+                .map(|r| {
+                    let view = text(r.first()) == "view";
+                    DbObject {
+                        kind: if view {
+                            ObjectKind::View
+                        } else {
+                            ObjectKind::Trigger
+                        },
+                        name: text(r.get(1)),
+                        detail: (!view).then(|| text(r.get(2))),
+                    }
+                })
+                .collect())
+        })
+        .await
+    }
+
+    async fn object_definition(&self, _database: &str, object: &DbObject) -> Result<String> {
+        let (kind, name) = (object.kind.keyword().to_lowercase(), object.name.clone());
+        self.with(move |conn| {
+            let sql = "SELECT sql FROM sqlite_master WHERE type = ?1 AND name = ?2";
+            let found = rows(conn, sql, &[Value::text(kind), Value::text(name)])?;
+            Ok(found
+                .first()
+                .map(|r| format!("{};", text(r.first())))
+                .unwrap_or_default())
         })
         .await
     }

@@ -10,8 +10,8 @@ use mysql_async::{Conn, Params, Row};
 use super::{MySqlDriver, optional_string, string, to_rows};
 use crate::admin::{Cancellation, Collation, FOREIGN_KEY_RULES, TypeFamily};
 use crate::{
-    Admin, CancelHandle, ColumnInfo, Dialect, Error, ForeignKey, IndexInfo, IndexKind, Position,
-    Result, Rows, SchemaChange, Value, log,
+    Admin, CancelHandle, ColumnInfo, DbObject, Dialect, Error, ForeignKey, IndexInfo, IndexKind,
+    ObjectKind, Position, Result, Rows, SchemaChange, Value, log,
 };
 
 /// Keeps multi-row INSERTs well under every server's parameter limit.
@@ -517,6 +517,69 @@ impl Admin for MySqlDriver {
 
     fn supports_unsigned(&self) -> bool {
         true
+    }
+
+    async fn objects(&self, database: &str) -> Result<Vec<DbObject>> {
+        let mut conn = self.conn(None).await?;
+        let queries = [
+            (
+                ObjectKind::View,
+                "SELECT TABLE_NAME, NULL FROM information_schema.VIEWS WHERE TABLE_SCHEMA = ?",
+            ),
+            (
+                ObjectKind::Procedure,
+                "SELECT ROUTINE_NAME, NULL FROM information_schema.ROUTINES \
+                 WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'PROCEDURE'",
+            ),
+            (
+                ObjectKind::Function,
+                "SELECT ROUTINE_NAME, NULL FROM information_schema.ROUTINES \
+                 WHERE ROUTINE_SCHEMA = ? AND ROUTINE_TYPE = 'FUNCTION'",
+            ),
+            (
+                ObjectKind::Trigger,
+                "SELECT TRIGGER_NAME, EVENT_OBJECT_TABLE FROM information_schema.TRIGGERS \
+                 WHERE TRIGGER_SCHEMA = ?",
+            ),
+            (
+                ObjectKind::Event,
+                "SELECT EVENT_NAME, NULL FROM information_schema.EVENTS WHERE EVENT_SCHEMA = ?",
+            ),
+        ];
+        let mut found = Vec::new();
+        for (kind, sql) in queries {
+            let rows: Vec<Row> = conn.exec(sql, (database,)).await?;
+            for row in rows {
+                let mut values = row.unwrap().into_iter();
+                found.push(DbObject {
+                    kind,
+                    name: string(&mut values),
+                    detail: optional_string(&mut values),
+                });
+            }
+        }
+        found.sort_by(|a, b| a.name.cmp(&b.name));
+        Ok(found)
+    }
+
+    async fn object_definition(&self, database: &str, object: &DbObject) -> Result<String> {
+        let sql = format!(
+            "SHOW CREATE {} {}.{}",
+            object.kind.keyword(),
+            self.escape_identifier(database),
+            self.escape_identifier(&object.name)
+        );
+        let rows = self.text_rows(&sql).await?;
+        // Which column holds the statement depends on what was asked for.
+        let column = match object.kind {
+            ObjectKind::View => 1,
+            ObjectKind::Event => 3,
+            _ => 2,
+        };
+        Ok(match rows.rows.first().and_then(|row| row.get(column)) {
+            Some(Value::Text(text)) => text.to_string(),
+            _ => String::new(),
+        })
     }
 
     async fn database_collation(&self, database: &str) -> Result<Option<String>> {

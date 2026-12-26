@@ -53,6 +53,39 @@ async fn databases(driver: &Connection) {
     assert!(!driver.databases().await.unwrap().contains(&name.to_owned()));
 }
 
+/// Makes each kind of object the engine has, finds it, reads its definition and drops it.
+async fn objects(driver: &Connection, db: &str, statements: Vec<String>, kinds: &[ObjectKind]) {
+    run(driver, Some(db), statements).await.unwrap();
+    let found = driver.objects(db).await.unwrap();
+    for kind in kinds {
+        let object = found
+            .iter()
+            .find(|o| o.kind == *kind)
+            .unwrap_or_else(|| panic!("no {kind:?} in {found:?}"));
+        let definition = driver.object_definition(db, object).await.unwrap();
+        assert!(
+            definition
+                .to_lowercase()
+                .contains(&object.name.to_lowercase())
+                || *kind == ObjectKind::Trigger,
+            "{kind:?}: {definition}"
+        );
+        assert!(!definition.trim().is_empty(), "{kind:?} has no definition");
+    }
+    // A table is not one of them, and nothing is made twice.
+    assert!(found.iter().all(|o| o.name != "pets"), "{found:?}");
+    // A trigger goes before the function it runs.
+    let mut found = found;
+    found.sort_by_key(|o| o.kind != ObjectKind::Trigger);
+    for object in &found {
+        let sql = driver.drop_object_sql(db, object).unwrap();
+        run(driver, Some(db), vec![sql])
+            .await
+            .unwrap_or_else(|e| panic!("{object:?}: {e}"));
+    }
+    assert!(driver.objects(db).await.unwrap().is_empty());
+}
+
 /// Copies, renames, empties and drops tables of `db`, which must be empty of tables.
 async fn tables(driver: &Connection, db: &str) {
     let go = |statements: Vec<String>| run(driver, Some(db), statements);
@@ -170,6 +203,39 @@ async fn sqlite_has_no_databases_to_manage() {
     assert!(driver.create_database_sql("x", None, None).is_err());
     assert!(driver.drop_database_sql("x").is_err());
     tables(&driver, "main").await;
+    run(
+        &driver,
+        Some("main"),
+        vec![
+            "CREATE TABLE pets (id INTEGER PRIMARY KEY, name TEXT)".into(),
+            "CREATE TABLE log (note TEXT)".into(),
+        ],
+    )
+    .await
+    .unwrap();
+    objects(
+        &driver,
+        "main",
+        vec![
+            "CREATE VIEW names AS SELECT name FROM pets".into(),
+            "CREATE TRIGGER noted AFTER INSERT ON pets BEGIN INSERT INTO log VALUES (new.name); END"
+                .into(),
+        ],
+        &[ObjectKind::View, ObjectKind::Trigger],
+    )
+    .await;
+    assert!(
+        driver
+            .drop_object_sql(
+                "main",
+                &DbObject {
+                    kind: ObjectKind::Event,
+                    name: "e".into(),
+                    detail: None
+                }
+            )
+            .is_err()
+    );
     std::fs::remove_file(path).unwrap();
 }
 
@@ -191,6 +257,37 @@ async fn postgres_databases() {
     .await
     .unwrap();
     tables(&driver, db).await;
+    run(
+        &driver,
+        Some(db),
+        vec![
+            "CREATE TABLE pets (id int PRIMARY KEY, name text)".into(),
+            "CREATE TABLE log (note text)".into(),
+        ],
+    )
+    .await
+    .unwrap();
+    objects(
+        &driver,
+        db,
+        vec![
+            "CREATE VIEW names AS SELECT name FROM pets".into(),
+            "CREATE FUNCTION twice(x int) RETURNS int LANGUAGE sql AS 'SELECT x * 2'".into(),
+            "CREATE PROCEDURE note(t text) LANGUAGE sql AS 'INSERT INTO log VALUES (t)'".into(),
+            "CREATE FUNCTION noted() RETURNS trigger LANGUAGE plpgsql AS \
+             'BEGIN INSERT INTO log VALUES (new.name); RETURN new; END'"
+                .into(),
+            "CREATE TRIGGER noted AFTER INSERT ON pets FOR EACH ROW EXECUTE FUNCTION noted()"
+                .into(),
+        ],
+        &[
+            ObjectKind::View,
+            ObjectKind::Function,
+            ObjectKind::Procedure,
+            ObjectKind::Trigger,
+        ],
+    )
+    .await;
     run(&driver, None, vec![driver.drop_database_sql(db).unwrap()])
         .await
         .unwrap();
@@ -217,6 +314,36 @@ async fn mysql_databases() {
     .await
     .unwrap();
     tables(&driver, db).await;
+    run(
+        &driver,
+        Some(db),
+        vec![
+            "CREATE TABLE pets (id INT PRIMARY KEY, name VARCHAR(20))".into(),
+            "CREATE TABLE log (note VARCHAR(20))".into(),
+        ],
+    )
+    .await
+    .unwrap();
+    objects(
+        &driver,
+        db,
+        vec![
+            "CREATE VIEW names AS SELECT name FROM pets".into(),
+            "CREATE PROCEDURE note(t VARCHAR(20)) INSERT INTO log VALUES (t)".into(),
+            "CREATE FUNCTION twice(x INT) RETURNS INT DETERMINISTIC RETURN x * 2".into(),
+            "CREATE TRIGGER noted AFTER INSERT ON pets FOR EACH ROW INSERT INTO log VALUES (NEW.name)"
+                .into(),
+            "CREATE EVENT later ON SCHEDULE EVERY 1 DAY DO SELECT 1".into(),
+        ],
+        &[
+            ObjectKind::View,
+            ObjectKind::Procedure,
+            ObjectKind::Function,
+            ObjectKind::Trigger,
+            ObjectKind::Event,
+        ],
+    )
+    .await;
     run(&driver, None, vec![driver.drop_database_sql(db).unwrap()])
         .await
         .unwrap();

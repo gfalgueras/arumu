@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::sql::{Syntax, objects};
-use crate::{Dialect, Result, Rows, Value};
+use crate::{DbObject, Dialect, Result, Rows, Value};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnInfo {
@@ -219,6 +219,13 @@ pub trait Admin: Dialect + Send + Sync {
     /// Whether integer and real columns can be `unsigned`.
     fn supports_unsigned(&self) -> bool {
         false
+    }
+    /// The views, routines, triggers and events of a database. Tables are not among them.
+    async fn objects(&self, database: &str) -> Result<Vec<DbObject>>;
+    /// The statement that creates a view, routine, trigger or event.
+    async fn object_definition(&self, database: &str, object: &DbObject) -> Result<String>;
+    fn drop_object_sql(&self, database: &str, object: &DbObject) -> Result<String> {
+        objects::drop_object(self, database, object)
     }
     /// Whether databases can be created and dropped: not so in a SQLite file.
     fn can_manage_databases(&self) -> bool {
