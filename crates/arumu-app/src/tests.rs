@@ -16,6 +16,7 @@ use gpui_component::{Root, WindowExt as _};
 
 use crate::history_panel::Picked;
 use crate::sidebar::Node;
+use crate::tree_menu::TreeAction;
 use crate::ui::striped_table;
 use crate::workspace::{Panel, View, Workspace};
 
@@ -804,6 +805,41 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
                 && structure.structure.columns.len() == 3
         })
     });
+
+    // The tree menu copies the CREATE statement and the name of the table.
+    let line = Node::Table {
+        connection: "local".into(),
+        database: "main".into(),
+        name: "notes".into(),
+        size: 0,
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&line, TreeAction::CopyCreate, window, cx)
+        })
+    });
+    wait(cx, "the CREATE statement", |cx| {
+        cx.read(|cx| {
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .is_some_and(|text| text.contains("CREATE TABLE") && text.contains("notes"))
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&line, TreeAction::CopyName, window, cx)
+        })
+    });
+    assert_eq!(
+        cx.read(|cx| cx.read_from_clipboard().and_then(|item| item.text())),
+        Some("notes".to_owned())
+    );
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&line, TreeAction::OpenData, window, cx)
+        })
+    });
+    assert!(cx.read(|cx| workspace.read(cx).view == View::Data));
 
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));
     cx.run_until_parked();

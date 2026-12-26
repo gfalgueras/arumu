@@ -479,7 +479,7 @@ impl Workspace {
 
     /// Opens a database in the tree. Its tables are read again every time, so
     /// that changes made elsewhere show up.
-    fn expand_database(
+    pub(crate) fn expand_database(
         &mut self,
         connection: String,
         database: String,

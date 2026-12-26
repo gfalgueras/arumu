@@ -23,6 +23,7 @@ mod structure_forms;
 mod structure_view;
 #[cfg(test)]
 mod tests;
+mod tree_menu;
 mod ui;
 mod workspace;
 

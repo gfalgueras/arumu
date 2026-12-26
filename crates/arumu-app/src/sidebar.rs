@@ -7,6 +7,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::Input;
+use gpui_component::menu::ContextMenuExt as _;
 use gpui_component::{ActiveTheme as _, Icon, Sizable as _, h_flex, v_flex};
 use gpui_kit_assets::IconName as KitIcon;
 
@@ -181,6 +182,8 @@ impl Workspace {
             cx.theme().list_active,
             cx.theme().link,
         );
+        let workspace = cx.weak_entity();
+        let menu_node = node.clone();
         let row = h_flex()
             .id(index)
             .relative()
@@ -202,7 +205,7 @@ impl Workspace {
         let icon = |name: KitIcon, size: f32, color: Hsla| {
             Icon::new(name).size(px(size)).text_color(color)
         };
-        match node {
+        let element = match node {
             Node::Connection { name, connected } => {
                 let busy = self.connecting.contains(&name);
                 let label: SharedString = name.clone().into();
@@ -382,7 +385,8 @@ impl Workspace {
                         this.point_at(key.clone(), window, cx);
                     }))
             }
-        }
+        };
+        element.context_menu(move |menu, _, _| crate::tree_menu::menu(&workspace, &menu_node, menu))
     }
 
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

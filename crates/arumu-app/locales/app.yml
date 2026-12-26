@@ -169,3 +169,9 @@ maintenance.check: { en: Check the table for errors, es: Comprobar si la tabla t
 maintenance.repair: { en: Repair a corrupted table, es: Reparar una tabla dañada, ca: Repara una taula malmesa, fr: Réparer une table corrompue }
 maintenance.vacuum: { en: Reclaim unused space, es: Recuperar el espacio sin usar, ca: Recupera l’espai sense usar, fr: Récupérer l’espace inutilisé }
 maintenance.reindex: { en: Rebuild the indexes, es: Reconstruir los índices, ca: Reconstrueix els índexs, fr: Reconstruire les index }
+tree.connect: { en: Connect, es: Conectar, ca: Connectar, fr: Se connecter }
+tree.open_data: { en: Open data, es: Abrir datos, ca: Obrir dades, fr: Ouvrir les données }
+tree.open_structure: { en: Open structure, es: Abrir estructura, ca: Obrir estructura, fr: Ouvrir la structure }
+tree.copy_name: { en: Copy name, es: Copiar nombre, ca: Copiar el nom, fr: Copier le nom }
+tree.copy_create: { en: Copy CREATE statement, es: Copiar sentencia CREATE, ca: Copiar la sentència CREATE, fr: Copier l'instruction CREATE }
+tree.copied: { en: Copied to the clipboard, es: Copiado al portapapeles, ca: Copiat al porta-retalls, fr: Copié dans le presse-papiers }
