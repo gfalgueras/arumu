@@ -1566,6 +1566,53 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
                     .contains(&"body".to_owned())
         })
     });
+    // SQLite rebuilds the table to change the type of a column, and keeps the rows.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.activate(View::Structure, window, cx))
+    });
+    let structure = cx.read(|cx| workspace.read(cx).structure.clone());
+    wait(cx, "the structure of the notes", |cx| {
+        cx.read(|cx| {
+            let s = structure.read(cx);
+            !s.loading && s.structure.columns.iter().any(|c| c.name == "body")
+        })
+    });
+    let rows_before = count_rows(cx, &driver, "notes");
+    let old = cx.read(|cx| {
+        let s = structure.read(cx);
+        s.structure
+            .columns
+            .iter()
+            .find(|c| c.name == "body")
+            .cloned()
+            .unwrap()
+    });
+    let change = SchemaChange::ModifyColumn {
+        column: ColumnInfo {
+            column_type: "VARCHAR(80)".into(),
+            ..old.clone()
+        },
+        old,
+        position: Position::Unchanged,
+    };
+    cx.update(|window, cx| {
+        structure.update(cx, |this, cx| {
+            this.request(std::slice::from_ref(&change), window, cx);
+            this.apply(window, cx)
+        })
+    });
+    wait(cx, "the new type", |cx| {
+        cx.read(|cx| {
+            let s = structure.read(cx);
+            let body = s.structure.columns.iter().find(|c| c.name == "body");
+            !s.loading
+                && s.pending_count() == 0
+                && body.is_some_and(|c| c.column_type == "VARCHAR(80)")
+        })
+    });
+    assert_eq!(count_rows(cx, &driver, "notes"), rows_before);
+    cx.update(|window, cx| workspace.update(cx, |this, cx| this.activate(View::Data, window, cx)));
+
     // Files become rows: bytes in one column, the name in another.
     execute(
         cx,

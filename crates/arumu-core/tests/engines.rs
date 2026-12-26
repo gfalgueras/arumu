@@ -449,3 +449,275 @@ async fn postgres() {
     .await
     .unwrap();
 }
+
+async fn state_of(driver: &Connection, table: &str) -> TableState {
+    TableState {
+        columns: driver.columns("main", table).await.unwrap(),
+        indexes: driver.indexes("main", table).await.unwrap(),
+        foreign_keys: driver.foreign_keys("main", table).await.unwrap(),
+        definition: driver.definition("main", table).await.unwrap(),
+    }
+}
+
+/// Makes `change` the way the structure view does, as one transaction.
+async fn rebuild(driver: &Connection, table: &str, change: SchemaChange) -> Result<()> {
+    let state = state_of(driver, table).await;
+    let statements = driver.schema_change_sql_for("main", table, &change, &state)?;
+    let script = driver.atomic_script(statements);
+    let runs = driver
+        .execute(Some("main"), &script, &CancelHandle::default())
+        .await?;
+    for (sql, run) in script.iter().zip(&runs) {
+        if let Err(error) = &run.outcome {
+            return Err(Error::Invalid(format!("{sql}: {error}")));
+        }
+    }
+    Ok(())
+}
+
+async fn count(driver: &Connection, sql: &str) -> String {
+    let out = run(driver, "main", sql).await.unwrap();
+    match &out[0] {
+        QueryOutput::Rows(rows) => match &rows.rows[0][0] {
+            Value::Text(text) => text.to_string(),
+            other => panic!("{other:?}"),
+        },
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_rebuilds_tables() {
+    let path = std::env::temp_dir().join(format!("arumu-rebuild-{}.sqlite", std::process::id()));
+    let _ = std::fs::remove_file(&path);
+    let config = ConnectionConfig {
+        file_path: path.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let driver = connect("sqlite", config).await.unwrap();
+    for sql in [
+        "CREATE TABLE shop (id INTEGER PRIMARY KEY, name TEXT NOT NULL, qty TEXT, \
+         code TEXT UNIQUE, note TEXT DEFAULT 'none')",
+        "CREATE INDEX shop_by_name ON shop (name)",
+        "CREATE TABLE log (what TEXT)",
+        "CREATE TRIGGER shop_logged AFTER INSERT ON shop BEGIN \
+         INSERT INTO log VALUES (new.name); END",
+        "CREATE VIEW shop_names AS SELECT name FROM shop",
+        "CREATE TABLE line (id INTEGER PRIMARY KEY, shop_id INTEGER, \
+         FOREIGN KEY (shop_id) REFERENCES shop (id) ON DELETE CASCADE)",
+        "INSERT INTO shop (id, name, qty, code) VALUES (1, 'a', '10', 'x'), (2, 'b', '20', 'y')",
+        "INSERT INTO line VALUES (1, 1), (2, 2)",
+    ] {
+        run(&driver, "main", sql).await.unwrap();
+    }
+    let column = |driver: &Connection, name: &'static str| {
+        let driver = driver.clone();
+        async move {
+            let columns = driver.columns("main", "shop").await.unwrap();
+            columns.into_iter().find(|c| c.name == name)
+        }
+    };
+
+    // A change of type keeps the rows, the children that cascade from them, the index, the
+    // trigger and the view.
+    let old = column(&driver, "qty").await.unwrap();
+    let new = ColumnInfo {
+        column_type: "INTEGER".into(),
+        ..old.clone()
+    };
+    let change = SchemaChange::ModifyColumn {
+        old,
+        column: new,
+        position: Position::Unchanged,
+    };
+    rebuild(&driver, "shop", change).await.unwrap();
+    assert_eq!(column(&driver, "qty").await.unwrap().column_type, "INTEGER");
+    assert_eq!(count(&driver, "SELECT sum(qty) FROM shop").await, "30");
+    assert_eq!(count(&driver, "SELECT count(*) FROM line").await, "2");
+    assert_eq!(count(&driver, "SELECT count(*) FROM shop_names").await, "2");
+    let indexes = driver.indexes("main", "shop").await.unwrap();
+    assert!(
+        indexes.iter().any(|i| i.name == "shop_by_name"),
+        "{indexes:?}"
+    );
+    assert_eq!(
+        column(&driver, "note").await.unwrap().default.as_deref(),
+        Some("'none'")
+    );
+    run(
+        &driver,
+        "main",
+        "INSERT INTO shop (name, code) VALUES ('c', 'z')",
+    )
+    .await
+    .unwrap();
+    // Two rows were logged before the rebuild, and the trigger still fires after it.
+    assert_eq!(count(&driver, "SELECT count(*) FROM log").await, "3");
+    assert!(
+        run(
+            &driver,
+            "main",
+            "INSERT INTO shop (name, code) VALUES ('d', 'z')"
+        )
+        .await
+        .is_err(),
+        "the unique code was lost"
+    );
+    let keys = driver.foreign_keys("main", "line").await.unwrap();
+    assert_eq!(keys[0].on_delete, "CASCADE");
+
+    // A column can be renamed and moved to the front in the same change.
+    let old = column(&driver, "qty").await.unwrap();
+    let new = ColumnInfo {
+        name: "amount".into(),
+        ..old.clone()
+    };
+    let change = SchemaChange::ModifyColumn {
+        old,
+        column: new,
+        position: Position::First,
+    };
+    rebuild(&driver, "shop", change).await.unwrap();
+    let names: Vec<String> = driver
+        .columns("main", "shop")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|c| c.name)
+        .collect();
+    assert_eq!(names, ["amount", "id", "name", "code", "note"]);
+    assert_eq!(count(&driver, "SELECT sum(amount) FROM shop").await, "30");
+
+    // A column that is in an index can be dropped, and takes the index with it.
+    rebuild(&driver, "shop", SchemaChange::DropColumn("name".into()))
+        .await
+        .unwrap();
+    assert!(column(&driver, "name").await.is_none());
+    let indexes = driver.indexes("main", "shop").await.unwrap();
+    assert!(
+        indexes.iter().all(|i| i.name != "shop_by_name"),
+        "{indexes:?}"
+    );
+    assert_eq!(count(&driver, "SELECT count(*) FROM shop").await, "3");
+
+    // Foreign keys are added and dropped.
+    let key = ForeignKey {
+        name: "line_other".into(),
+        columns: vec!["id".into()],
+        referenced_table: "shop".into(),
+        referenced_columns: vec!["id".into()],
+        on_delete: "SET NULL".into(),
+        ..Default::default()
+    };
+    rebuild(&driver, "line", SchemaChange::AddForeignKey(key))
+        .await
+        .unwrap();
+    let keys = driver.foreign_keys("main", "line").await.unwrap();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    let first = keys.iter().find(|k| k.columns == ["shop_id"]).unwrap();
+    rebuild(
+        &driver,
+        "line",
+        SchemaChange::DropForeignKey(first.name.clone()),
+    )
+    .await
+    .unwrap();
+    let keys = driver.foreign_keys("main", "line").await.unwrap();
+    assert_eq!(keys.len(), 1);
+    assert_eq!(keys[0].columns, ["id"]);
+    assert_eq!(count(&driver, "SELECT count(*) FROM line").await, "2");
+
+    // The primary key can be dropped and made again over other columns.
+    run(
+        &driver,
+        "main",
+        "CREATE TABLE loose (a INTEGER PRIMARY KEY, b TEXT)",
+    )
+    .await
+    .unwrap();
+    run(
+        &driver,
+        "main",
+        "INSERT INTO loose VALUES (1, 'x'), (2, 'y')",
+    )
+    .await
+    .unwrap();
+    let key = driver
+        .indexes("main", "loose")
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|i| i.kind == IndexKind::Primary)
+        .unwrap();
+    rebuild(&driver, "loose", SchemaChange::DropIndex(key))
+        .await
+        .unwrap();
+    let indexes = driver.indexes("main", "loose").await.unwrap();
+    assert!(!indexes.iter().any(|i| i.kind == IndexKind::Primary));
+    let key = IndexInfo {
+        name: "PRIMARY".into(),
+        columns: vec!["b".into()],
+        kind: IndexKind::Primary,
+        ..Default::default()
+    };
+    rebuild(&driver, "loose", SchemaChange::AddIndex(key))
+        .await
+        .unwrap();
+    let indexes = driver.indexes("main", "loose").await.unwrap();
+    let key = indexes
+        .iter()
+        .find(|i| i.kind == IndexKind::Primary)
+        .unwrap();
+    assert_eq!(key.columns, ["b"]);
+    assert_eq!(count(&driver, "SELECT count(*) FROM loose").await, "2");
+
+    // A rebuild that would lose a constraint is refused, and a failed one changes nothing.
+    run(
+        &driver,
+        "main",
+        "CREATE TABLE checked (n INTEGER CHECK (n > 0), m TEXT)",
+    )
+    .await
+    .unwrap();
+    let old = driver.columns("main", "checked").await.unwrap().remove(1);
+    let new = ColumnInfo {
+        column_type: "INTEGER".into(),
+        ..old.clone()
+    };
+    let refused = rebuild(
+        &driver,
+        "checked",
+        SchemaChange::ModifyColumn {
+            old,
+            column: new,
+            position: Position::Unchanged,
+        },
+    )
+    .await;
+    assert!(refused.is_err());
+    run(&driver, "main", "INSERT INTO line VALUES (3, NULL)")
+        .await
+        .unwrap();
+    let old = driver.columns("main", "line").await.unwrap().remove(1);
+    let new = ColumnInfo {
+        nullable: false,
+        ..old.clone()
+    };
+    let failed = rebuild(
+        &driver,
+        "line",
+        SchemaChange::ModifyColumn {
+            old,
+            column: new,
+            position: Position::Unchanged,
+        },
+    )
+    .await;
+    assert!(failed.is_err(), "NULLs cannot go in a NOT NULL column");
+    assert_eq!(count(&driver, "SELECT count(*) FROM line").await, "3");
+    let columns = driver.columns("main", "line").await.unwrap();
+    assert!(columns[1].nullable);
+    // The foreign keys are on again for the next script.
+    assert_eq!(count(&driver, "PRAGMA foreign_keys").await, "1");
+    std::fs::remove_file(path).unwrap();
+}

@@ -22,8 +22,8 @@ pub mod types;
 pub mod xlsx;
 
 pub use admin::{
-    Admin, CancelHandle, CheckConstraint, Collation, ColumnInfo, ForeignKey, IndexInfo, IndexKind,
-    Position, SchemaChange, TableOptions, TypeFamily,
+    Admin, CancelHandle, CheckConstraint, Collation, ColumnInfo, Definition, ForeignKey, IndexInfo,
+    IndexKind, Position, SchemaChange, TableOptions, TableState, TypeFamily,
 };
 pub use driver::{Connection, Dialect, Driver, connect};
 pub use error::{Error, Result};

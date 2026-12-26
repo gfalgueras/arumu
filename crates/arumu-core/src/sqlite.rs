@@ -10,12 +10,15 @@ use async_trait::async_trait;
 use rusqlite::types::ValueRef;
 use rusqlite::{Connection, params_from_iter};
 
-use crate::admin::{Cancellation, TypeFamily, index_columns};
+use crate::admin::{Cancellation, TableState, TypeFamily, index_columns};
+
+mod rebuild;
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
-    Admin, CancelHandle, CheckConstraint, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver,
-    Error, ForeignKey, IndexInfo, IndexKind, ObjectKind, QueryOutput, Result, RowEdit, Rows,
-    SchemaChange, SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
+    Admin, CancelHandle, CheckConstraint, ColumnInfo, ConnectionConfig, DbObject, Definition,
+    Dialect, Driver, Error, ForeignKey, IndexInfo, IndexKind, ObjectKind, QueryOutput, Result,
+    RowEdit, Rows, SchemaChange, SortDirection, StatementRun, TableInfo, TablePage, TableQuery,
+    Value, log,
 };
 
 /// The only database a connection shows.
@@ -503,6 +506,47 @@ impl Admin for SqliteDriver {
                 .unwrap_or_default())
         })
         .await
+    }
+
+    async fn definition(&self, _database: &str, table: &str) -> Result<Definition> {
+        let table = table.to_owned();
+        self.with(move |conn| {
+            let sql = "SELECT type, sql FROM sqlite_master WHERE tbl_name = ?1 \
+                       AND sql IS NOT NULL ORDER BY name";
+            let mut parts = Definition::default();
+            for row in rows(conn, sql, &[Value::text(table)])? {
+                let statement = text(row.get(1));
+                match text(row.first()).as_str() {
+                    "table" => parts.table = statement,
+                    "index" => parts.indexes.push(statement),
+                    "trigger" => parts.triggers.push(statement),
+                    _ => {}
+                }
+            }
+            Ok(parts)
+        })
+        .await
+    }
+
+    fn schema_change_sql_for(
+        &self,
+        database: &str,
+        table: &str,
+        change: &SchemaChange,
+        state: &TableState,
+    ) -> Result<Vec<String>> {
+        let plain = self.schema_change_sql(database, table, change);
+        let keyed =
+            matches!(change, SchemaChange::DropColumn(name) if rebuild::is_key(state, name));
+        let moved = rebuild::moves(state, change);
+        if (plain.is_ok() && !keyed && !moved) || !rebuild::handles(change) {
+            return plain;
+        }
+        rebuild::sql(self, table, change, state)
+    }
+
+    fn atomic_script(&self, statements: Vec<String>) -> Vec<String> {
+        rebuild::atomic(statements)
     }
 
     async fn create_statement(&self, _database: &str, table: &str) -> Result<String> {

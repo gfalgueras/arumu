@@ -33,7 +33,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] B3. Check constraints (list, add, edit, drop) on MySQL/MariaDB and PostgreSQL; SQLite needs the table rebuilt (B6)
 - [x] B4. Index method (BTREE/HASH…), prefix length (MySQL) and sort order of each column
 - [ ] B5. Partitions (read only listing) (skip until requested: rarely used)
-- [ ] B6. Columns on SQLite that need the table rebuilt (change type, drop key)
+- [x] B6. SQLite rebuilds the table to change a column (type, null, default, position), drop a key column, and add or drop foreign keys and the primary key; refuses when it would lose checks, collations or expression indexes
 - [x] B7. Engine and collation of a new table: the Options tab of its structure (no separate choice at creation)
 
 ## C. Table data (grid)

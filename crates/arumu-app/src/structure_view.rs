@@ -4,8 +4,8 @@
 
 use arumu_core::sql::Syntax;
 use arumu_core::{
-    CancelHandle, CheckConstraint, ColumnInfo, Connection, ForeignKey, IndexInfo, IndexKind,
-    Position, Result, SchemaChange, TableOptions,
+    CancelHandle, CheckConstraint, ColumnInfo, Connection, Definition, ForeignKey, IndexInfo,
+    IndexKind, Position, Result, SchemaChange, TableOptions, TableState,
 };
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, ParentElement as _, SharedString, Subscription,
@@ -40,6 +40,8 @@ pub(crate) struct Structure {
     /// What the engine lets be set on the table as a whole, if anything.
     pub(crate) options: Option<TableOptions>,
     create: String,
+    /// What an engine that rebuilds tables needs to know to do it.
+    definition: Definition,
 }
 
 /// A change prepared but not run yet.
@@ -80,6 +82,7 @@ async fn read(driver: &Connection, database: &str, table: &str) -> Result<Struct
         checks: driver.checks(database, table).await?,
         options: driver.table_options(database, table).await?,
         create: driver.create_statement(database, table).await?,
+        definition: driver.definition(database, table).await?,
     })
 }
 
@@ -251,19 +254,35 @@ impl StructureView {
         cx: &mut Context<Self>,
     ) {
         let Some(source) = &self.source else { return };
-        let pending = changes.iter().map(|change| {
-            let driver = &source.driver;
-            driver
-                .schema_change_sql(&source.database, &source.table, change)
-                .map(|statements| Pending {
+        // Each change is made to the table as the ones before it leave it.
+        let mut state = TableState {
+            columns: self.structure.columns.clone(),
+            indexes: self.structure.indexes.clone(),
+            foreign_keys: self.structure.foreign_keys.clone(),
+            definition: self.structure.definition.clone(),
+        };
+        let mut made = Vec::new();
+        for change in changes {
+            let statements = source.driver.schema_change_sql_for(
+                &source.database,
+                &source.table,
+                change,
+                &state,
+            );
+            match statements {
+                Ok(statements) => made.push(Pending {
                     change: change.clone(),
                     statements,
-                })
-        });
-        match pending.collect::<Result<Vec<_>>>() {
-            Ok(pending) => self.pending.extend(pending),
-            Err(error) => return notify_error(window, cx, error),
+                }),
+                Err(error) => return notify_error(window, cx, error),
+            }
+            change.preview(
+                &mut state.columns,
+                &mut state.indexes,
+                &mut state.foreign_keys,
+            );
         }
+        self.pending.extend(made);
         window.close_all_dialogs(cx);
         self.replay(cx);
     }
@@ -299,8 +318,7 @@ impl StructureView {
             .flat_map(|p| p.statements.clone())
             .collect();
         if atomic {
-            statements.insert(0, "BEGIN".into());
-            statements.push("COMMIT".into());
+            statements = driver.atomic_script(statements);
         }
         self.applying = true;
         cx.notify();

@@ -65,6 +65,24 @@ pub struct IndexInfo {
     pub descending: Vec<bool>,
 }
 
+/// The statements that made a table, its indexes and its triggers, for engines that rebuild a
+/// table to change it.
+#[derive(Debug, Clone, Default)]
+pub struct Definition {
+    pub table: String,
+    pub indexes: Vec<String>,
+    pub triggers: Vec<String>,
+}
+
+/// A table as it is when a change is to be made to it.
+#[derive(Debug, Clone, Default)]
+pub struct TableState {
+    pub columns: Vec<ColumnInfo>,
+    pub indexes: Vec<IndexInfo>,
+    pub foreign_keys: Vec<ForeignKey>,
+    pub definition: Definition,
+}
+
 impl IndexInfo {
     /// Whether both are the same index: what the engine reports and what a form builds may
     /// differ in how much they say about the lengths and the order.
@@ -378,6 +396,28 @@ pub trait Admin: Dialect + Send + Sync {
         false
     }
     async fn create_statement(&self, database: &str, table: &str) -> Result<String>;
+    /// What a rebuild of the table needs to know besides its columns, indexes and keys.
+    async fn definition(&self, _database: &str, _table: &str) -> Result<Definition> {
+        Ok(Definition::default())
+    }
+    /// Like [`Admin::schema_change_sql`] for a table in the state given, which an engine that
+    /// has to build the table again to make some changes needs.
+    fn schema_change_sql_for(
+        &self,
+        database: &str,
+        table: &str,
+        change: &SchemaChange,
+        _state: &TableState,
+    ) -> Result<Vec<String>> {
+        self.schema_change_sql(database, table, change)
+    }
+    /// `statements` as one transaction.
+    fn atomic_script(&self, statements: Vec<String>) -> Vec<String> {
+        let mut script = vec!["BEGIN".to_owned()];
+        script.extend(statements);
+        script.push("COMMIT".into());
+        script
+    }
     /// The statements that make `change`. What the user is shown is exactly
     /// what [`crate::Driver::execute`] is then given.
     fn schema_change_sql(
