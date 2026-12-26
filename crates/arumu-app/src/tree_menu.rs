@@ -3,14 +3,15 @@
 use arumu_core::sql::objects::Template;
 use arumu_core::{CancelHandle, DbObject, ObjectKind};
 use gpui::{
-    AppContext as _, ClipboardItem, Context, ParentElement as _, SharedString, WeakEntity, Window,
-    px,
+    AppContext as _, ClipboardItem, Context, ParentElement as _, PathPromptOptions, SharedString,
+    WeakEntity, Window, px,
 };
 use gpui_component::WindowExt as _;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 
 use crate::object_forms::{DatabaseForm, Run, TableName, TableNameForm};
+use crate::run_file::RunFile;
 use crate::sidebar::Node;
 use crate::ui::{confirm, notify_error, show_sql};
 use crate::workspace::{View, Workspace};
@@ -43,6 +44,8 @@ pub(crate) enum TreeAction {
     DropObject,
     /// Opens a new tab with a statement over the table.
     Generate(Template),
+    /// Runs a `.sql` file on the database.
+    RunFile,
 }
 
 impl TreeAction {
@@ -66,6 +69,7 @@ impl TreeAction {
             TreeAction::DropTable => "tree.drop_table",
             TreeAction::ShowDefinition => "tree.show_definition",
             TreeAction::DropObject => "tree.drop_object",
+            TreeAction::RunFile => "tree.run_file",
             TreeAction::Generate(Template::Select) => "tree.generate_select",
             TreeAction::Generate(Template::Insert) => "tree.generate_insert",
             TreeAction::Generate(Template::Update) => "tree.generate_update",
@@ -90,7 +94,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             },
         ],
         Node::Database { .. } => vec![
-            vec![CreateTable],
+            vec![CreateTable, RunFile],
             vec![Refresh],
             vec![CopyName],
             if manage && alter {
@@ -202,6 +206,12 @@ impl Workspace {
                 };
                 self.activate(view, window, cx);
             }
+            (
+                TreeAction::RunFile,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.choose_script(connection, name, window, cx),
             (TreeAction::CreateDatabase, Node::Connection { name, .. }) => {
                 self.open_database_form(name, None, window, cx)
             }
@@ -313,6 +323,86 @@ impl Workspace {
             }
             _ => {}
         }
+    }
+
+    /// Asks for a `.sql` file to run on the database.
+    fn choose_script(
+        &mut self,
+        connection: &str,
+        database: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        let (connection, database) = (connection.to_owned(), database.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.run_script_file(&connection, &database, path, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Reads the file, and runs its statements with a window that shows the progress.
+    pub(crate) fn run_script_file(
+        &mut self,
+        connection: &str,
+        database: &str,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let (driver, database) = (session.driver.clone(), database.to_owned());
+        let name: SharedString = path
+            .file_name()
+            .map_or_else(String::new, |n| n.to_string_lossy().into_owned())
+            .into();
+        cx.spawn_in(window, async move |this, cx| {
+            let read = cx
+                .background_spawn(async move { std::fs::read_to_string(path) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                let text = match read {
+                    Ok(text) => text,
+                    Err(error) => return notify_error(window, cx, error),
+                };
+                let syntax = driver.syntax();
+                let statements: Vec<String> = arumu_core::sql::split_statements(&text, syntax)
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect();
+                if statements.is_empty() {
+                    return notify_error(window, cx, tr("run_file.empty"));
+                }
+                let run = cx.new(|_| RunFile::new(name, statements.len(), driver));
+                this.file_run = Some(run.clone());
+                run.update(cx, |run, cx| {
+                    run.begin(Some(database), statements, window, cx)
+                });
+                window.open_dialog(cx, move |dialog, _, _| {
+                    dialog
+                        .title(tr("tree.run_file"))
+                        .w(px(520.))
+                        .overlay_closable(false)
+                        .child(run.clone())
+                });
+            });
+        })
+        .detach();
     }
 
     /// A new tab holding `sql`, so that what is already in the editors is not lost.

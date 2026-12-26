@@ -1,5 +1,6 @@
 //! Table structure, bulk loading and server administration.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -169,11 +170,27 @@ pub(crate) enum Cancellation {
     Interrupt(Arc<dyn Fn() + Send + Sync>),
 }
 
-/// Identifies a running script, so that it can be cancelled.
+/// Identifies a running script, so that it can be cancelled, and counts the statements it has
+/// finished, so that progress can be shown.
 #[derive(Default)]
-pub struct CancelHandle(Mutex<Option<Cancellation>>);
+pub struct CancelHandle(Mutex<Option<Cancellation>>, Arc<AtomicUsize>);
 
 impl CancelHandle {
+    /// Called by an engine after each statement, whether it worked or not.
+    pub(crate) fn advance(&self) {
+        self.1.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The counter, for a thread that cannot borrow the handle.
+    pub(crate) fn counter(&self) -> Arc<AtomicUsize> {
+        self.1.clone()
+    }
+
+    /// How many statements have finished.
+    pub fn done(&self) -> usize {
+        self.1.load(Ordering::Relaxed)
+    }
+
     pub(crate) fn set(&self, cancellation: Option<Cancellation>) {
         *self.0.lock().unwrap_or_else(|e| e.into_inner()) = cancellation;
     }

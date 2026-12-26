@@ -214,3 +214,10 @@ tree.generate_select: { en: Generate SELECT, es: Generar SELECT, ca: Generar SEL
 tree.generate_insert: { en: Generate INSERT, es: Generar INSERT, ca: Generar INSERT, fr: Générer un INSERT }
 tree.generate_update: { en: Generate UPDATE, es: Generar UPDATE, ca: Generar UPDATE, fr: Générer un UPDATE }
 tree.generate_delete: { en: Generate DELETE, es: Generar DELETE, ca: Generar DELETE, fr: Générer un DELETE }
+tree.run_file: { en: Run SQL file…, es: Ejecutar archivo SQL…, ca: Executar fitxer SQL…, fr: Exécuter un fichier SQL… }
+run_file.progress: { en: "%{done} of %{total} statements", es: "%{done} de %{total} sentencias", ca: "%{done} de %{total} sentències", fr: "%{done} instructions sur %{total}" }
+run_file.finished: { en: "%{count} statements ran in %{seconds} s", es: "%{count} sentencias ejecutadas en %{seconds} s", ca: "%{count} sentències executades en %{seconds} s", fr: "%{count} instructions exécutées en %{seconds} s" }
+run_file.cancelled: { en: "Cancelled after %{done} of %{total} statements", es: "Cancelado tras %{done} de %{total} sentencias", ca: "Cancel·lat després de %{done} de %{total} sentències", fr: "Annulé après %{done} instructions sur %{total}" }
+run_file.failed: { en: "Stopped at statement %{done} of %{total}", es: "Detenido en la sentencia %{done} de %{total}", ca: "Aturat a la sentència %{done} de %{total}", fr: "Arrêté à l'instruction %{done} sur %{total}" }
+run_file.close: { en: Close, es: Cerrar, ca: Tancar, fr: Fermer }
+run_file.empty: { en: The file has no statements, es: El archivo no tiene sentencias, ca: El fitxer no té sentències, fr: Le fichier ne contient aucune instruction }

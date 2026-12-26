@@ -140,6 +140,15 @@ async fn tables(driver: &Connection, db: &str) {
     }
     assert_eq!(count("pets").await, 2);
 
+    // A script reports how far it got, and stops at the statement that fails.
+    let handle = CancelHandle::default();
+    let script: Vec<String> = ["SELECT 1", "SELECT 2", "SELEC nope", "SELECT 4"]
+        .map(String::from)
+        .into();
+    let runs = driver.execute(Some(db), &script, &handle).await.unwrap();
+    assert_eq!((runs.len(), handle.done()), (3, 3));
+    assert!(runs[2].outcome.is_err());
+
     // A new table starts with a key that counts up by itself.
     go(vec![driver.create_table_sql(db, "fresh").unwrap()])
         .await

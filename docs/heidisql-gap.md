@@ -72,7 +72,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 
 ## E. Tools
 
-- [ ] E1. Run SQL file (without opening it in the editor), with progress
+- [x] E1. Run SQL file (without opening it in the editor), with progress (database menu)
 - [ ] E2. Export database as SQL (several tables, structure/data/drop/create options, to file, clipboard or one file per table)
 - [ ] E3. Insert files into table (load files as blobs)
 - [ ] E4. Find text on the server (search all tables of a database)

@@ -919,6 +919,52 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         "{sql}"
     );
 
+    // A script file runs without being opened, with its progress; a failure stops it.
+    let script = std::env::temp_dir().join(format!("arumu-ui-run-{}.sql", std::process::id()));
+    let run_file = |cx: &mut VisualTestContext, text: &str| {
+        std::fs::write(&script, text).unwrap();
+        let path = script.clone();
+        cx.update(|window, cx| {
+            workspace.update(cx, |this, cx| {
+                this.run_script_file("local", "main", path, window, cx)
+            })
+        });
+        wait(cx, "the file to run", |cx| {
+            cx.read(|cx| {
+                workspace.read(cx).file_run.as_ref().is_some_and(|run| {
+                    matches!(run.read(cx).state, crate::run_file::State::Finished { .. })
+                })
+            })
+        });
+        cx.read(|cx| workspace.read(cx).file_run.clone().unwrap())
+    };
+    let run = run_file(
+        cx,
+        "CREATE TABLE ran (n INTEGER);\nINSERT INTO ran VALUES (1);\n-- a note\nINSERT INTO ran VALUES (2);",
+    );
+    cx.read(|cx| {
+        let run = run.read(cx);
+        assert_eq!(run.done(), 3);
+        assert!(matches!(
+            run.state,
+            crate::run_file::State::Finished { failure: None, .. }
+        ));
+    });
+    cx.update(|window, cx| window.close_dialog(cx));
+    let run = run_file(
+        cx,
+        "INSERT INTO ran VALUES (3);\nINSERT INTO nope VALUES (1);\nINSERT INTO ran VALUES (4);",
+    );
+    cx.read(|cx| {
+        let run = run.read(cx);
+        assert_eq!(run.done(), 2);
+        assert!(matches!(
+            &run.state,
+            crate::run_file::State::Finished { failure: Some((sql, _)), .. } if sql.contains("nope")
+        ));
+    });
+    std::fs::remove_file(&script).unwrap();
+
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));
     cx.run_until_parked();
     remove_dir(&dir);

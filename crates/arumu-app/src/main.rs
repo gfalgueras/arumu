@@ -17,6 +17,7 @@ mod panels;
 mod query_tabs;
 mod query_view;
 mod row_form;
+mod run_file;
 mod server_view;
 mod settings;
 mod sidebar;
