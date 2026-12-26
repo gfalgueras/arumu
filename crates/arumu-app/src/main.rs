@@ -40,6 +40,7 @@ actions!(
         RunAll,
         RunStatement,
         ToggleComment,
+        FormatSql,
         NewTab,
         CloseTab,
         Reload,

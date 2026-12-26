@@ -22,7 +22,7 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::completion::{Schema, SqlCompletions};
 use crate::grid::Grid;
 use crate::ui::{notify_error, striped_table};
-use crate::{RunAll, RunStatement, ToggleComment, backend, tr};
+use crate::{FormatSql, RunAll, RunStatement, ToggleComment, backend, tr};
 
 /// Where queries run; follows the sidebar selection and is shared by all tabs.
 #[derive(Clone)]
@@ -152,6 +152,31 @@ impl QueryView {
         };
         let statements = statement.map(|s| format!("{explain} {s}"));
         self.run(statements.into_iter().collect(), false, window, cx);
+    }
+
+    /// Lays out the selection, or the whole script when nothing is selected.
+    pub(crate) fn format(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let syntax = self.syntax();
+        let (text, selection) = {
+            let editor = self.editor.read(cx);
+            (editor.value().to_string(), editor.selected_range())
+        };
+        let range = if selection.is_empty() {
+            0..text.len()
+        } else {
+            selection
+        };
+        let formatted = arumu_core::sql::edit::format(&text[range.clone()], syntax);
+        let formatted = formatted.trim_end().to_owned();
+        if formatted == text[range.clone()] {
+            return;
+        }
+        let end = range.start + formatted.len();
+        self.editor.update(cx, |editor, cx| {
+            editor.set_selected_range(range, cx);
+            editor.replace(formatted, window, cx);
+            editor.set_selected_range(end..end, cx);
+        });
     }
 
     /// Comments out the lines of the selection or the cursor, or takes the comment off.
@@ -344,6 +369,7 @@ impl Render for QueryView {
         v_flex()
             .size_full()
             .key_context("QueryView")
+            .on_action(cx.listener(|this, _: &FormatSql, window, cx| this.format(window, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleComment, window, cx| this.toggle_comment(window, cx)),
             )
@@ -383,6 +409,12 @@ impl Render for QueryView {
                             .label(tr("query.explain"))
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),
+                    )
+                    .child(
+                        Button::new("format")
+                            .icon(KitIcon::WandSparkles)
+                            .tooltip(tr("query.format"))
+                            .on_click(cx.listener(|this, _, window, cx| this.format(window, cx))),
                     )
                     .child(
                         Button::new("comment")

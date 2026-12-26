@@ -404,6 +404,22 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     cx.simulate_keystrokes("ctrl-/");
     assert_eq!(text(cx), "SELECT 1;\nSELECT 2;");
 
+    // Ctrl+Shift+F lays the script out: a clause to a line, keywords in capitals.
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.editor.update(cx, |e, cx| {
+                e.set_value("select a,b from people where id=1", window, cx)
+            })
+        })
+    });
+    cx.simulate_keystrokes("ctrl-shift-f");
+    let formatted = text(cx);
+    assert!(
+        formatted.starts_with("SELECT") && formatted.contains("\nFROM"),
+        "{formatted}"
+    );
+    assert!(formatted.contains("WHERE"), "{formatted}");
+
     // One history entry per statement, newest first.
     let history = Storage::new(&dir).history().unwrap();
     assert_eq!(history.len(), 3);

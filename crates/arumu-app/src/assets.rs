@@ -25,7 +25,8 @@ gpui_kit_assets::icon_assets!(
         Eye,
         Cog,
         SquareFunction,
-        CalendarClock
+        CalendarClock,
+        WandSparkles
     ]
 );
 
@@ -75,6 +76,7 @@ mod tests {
             "cog",
             "square-function",
             "calendar-clock",
+            "wand-sparkles",
             "plus",
             "refresh-cw",
             "settings",

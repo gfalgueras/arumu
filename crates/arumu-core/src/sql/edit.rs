@@ -2,12 +2,28 @@
 
 use std::ops::Range;
 
+use super::Syntax;
+
 /// What replaces a stretch of the text, and what is selected afterwards.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Edit {
     pub range: Range<usize>,
     pub replacement: String,
     pub selection: Range<usize>,
+}
+
+/// The script laid out with a clause on each line and the keywords in capitals. Only blanks and
+/// the case of keywords change; strings, names and comments are kept as they are.
+pub fn format(sql: &str, syntax: Syntax) -> String {
+    let options = sqlformat::FormatOptions {
+        uppercase: Some(true),
+        dialect: match syntax {
+            Syntax::Postgres => sqlformat::Dialect::PostgreSql,
+            _ => sqlformat::Dialect::Generic,
+        },
+        ..Default::default()
+    };
+    sqlformat::format(sql, &sqlformat::QueryParams::None, &options)
 }
 
 /// Comments out the lines the selection touches with `-- `, or takes the comment off when every
@@ -77,6 +93,64 @@ mod tests {
             edit.replacement,
             &text[edit.range.end..]
         )
+    }
+
+    /// What the text says, whatever its blanks and the case of its words outside strings.
+    fn words(sql: &str) -> String {
+        let mut out = String::new();
+        let mut quote: Option<char> = None;
+        for c in sql.chars() {
+            match (quote, c) {
+                (Some(q), c) if c == q => {
+                    quote = None;
+                    out.push(c);
+                }
+                (Some(_), c) => out.push(c),
+                (None, '\'' | '"' | '`') => {
+                    quote = Some(c);
+                    out.push(c);
+                }
+                (None, c) if c.is_whitespace() => {}
+                (None, c) => out.extend(c.to_lowercase()),
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn formatting_changes_the_layout_and_nothing_else() {
+        let samples = [
+            (
+                "select a,b from t where x=1 and y='a  b' order by a",
+                Syntax::MySql,
+            ),
+            (
+                "SELECT `my col`, count(*) FROM `db`.`t` GROUP BY 1 HAVING count(*) > 2",
+                Syntax::MySql,
+            ),
+            (
+                "select id::int, 'it''s' from t -- note\nwhere id>1",
+                Syntax::Postgres,
+            ),
+            (
+                "insert into t (a, b) values (1, 'x'), (2, 'y'); update t set a=2 where b='x'",
+                Syntax::Sqlite,
+            ),
+            (
+                "select * from a join b on a.id=b.id left join c on c.id=b.id",
+                Syntax::MySql,
+            ),
+        ];
+        for (sql, syntax) in samples {
+            let formatted = format(sql, syntax);
+            assert_eq!(words(&formatted), words(sql), "{sql}\n=>\n{formatted}");
+            assert!(formatted.contains('\n'), "{formatted}");
+        }
+        let formatted = format("select a from t where x = 1", Syntax::MySql);
+        assert!(formatted.starts_with("SELECT"), "{formatted}");
+        assert!(formatted.contains("\nFROM"), "{formatted}");
+        // A string keeps its case and spaces.
+        assert!(format("select 'from  Where'", Syntax::MySql).contains("'from  Where'"));
     }
 
     #[test]

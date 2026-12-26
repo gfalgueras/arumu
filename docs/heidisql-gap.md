@@ -57,7 +57,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 ## D. SQL editor
 
 - [x] D1. Run the selection, and run the current statement (already there: F9 runs the selection if there is one, Shift+F9 the statement at the cursor)
-- [ ] D2. Format (beautify) SQL
+- [x] D2. Format (beautify) SQL
 - [x] D3. Comment and uncomment lines (Ctrl+/)
 - [ ] D4. Open and save .sql files; drag and drop; recent files
 - [x] D5. Find and replace in the editor (built into the editor component)
