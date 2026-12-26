@@ -2,14 +2,17 @@
 
 use arumu_core::storage::{Hotkeys, Settings};
 use gpui::{
-    Action, App, AppContext as _, Context, Entity, EventEmitter, IntoElement, KeyBinding, NoAction,
-    ParentElement as _, Render, SharedString, Styled as _, Window, div,
+    Action, App, AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _,
+    IntoElement, KeyBinding, NoAction, ParentElement as _, Render, SharedString,
+    StatefulInteractiveElement as _, Styled as _, Window, div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::theme::{Theme, ThemeMode, ThemeRegistry};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
+use crate::display::{DATE_FORMATS, NULL_COLORS};
 use crate::ui::choices;
 use crate::{
     CloseTab, DuplicateLine, EditSelected, Find, FormatSql, MoveLineDown, MoveLineUp, NewTab,
@@ -156,6 +159,13 @@ pub struct SettingsDialog {
     language: usize,
     theme: usize,
     density: usize,
+    null_color: usize,
+    date_format: usize,
+    thousands: bool,
+    row_numbers: bool,
+    zebra: bool,
+    bold_keys: bool,
+    grid_font_size: Entity<InputState>,
     /// In the order of `configured`.
     hotkeys: [Entity<InputState>; 4],
     pub message: Option<SharedString>,
@@ -178,7 +188,22 @@ impl SettingsDialog {
         });
         let position =
             |values: &[&str], value: &str| values.iter().position(|v| *v == value).unwrap_or(0);
+        let grid_font_size = settings.grid_font_size;
+        let grid_font_size = cx.new(|cx| {
+            InputState::new(window, cx).default_value(if grid_font_size == 0 {
+                String::new()
+            } else {
+                grid_font_size.to_string()
+            })
+        });
         SettingsDialog {
+            null_color: position(&NULL_COLORS, &settings.null_color),
+            date_format: position(&DATE_FORMATS, &settings.date_format),
+            thousands: settings.thousands,
+            row_numbers: settings.row_numbers,
+            zebra: !settings.plain_rows,
+            bold_keys: settings.bold_keys,
+            grid_font_size,
             language: position(&LANGUAGES.map(|(code, _)| code), &settings.language),
             theme: position(&THEMES, &settings.theme),
             density: position(&DENSITIES, &settings.menu_density),
@@ -205,6 +230,18 @@ impl SettingsDialog {
         settings.language = LANGUAGES[self.language].0.into();
         settings.theme = THEMES[self.theme].into();
         settings.menu_density = DENSITIES[self.density].into();
+        settings.null_color = NULL_COLORS[self.null_color].into();
+        settings.date_format = DATE_FORMATS[self.date_format].into();
+        settings.thousands = self.thousands;
+        settings.row_numbers = self.row_numbers;
+        settings.plain_rows = !self.zebra;
+        settings.bold_keys = self.bold_keys;
+        let size = self.grid_font_size.read(cx).value().trim().to_owned();
+        settings.grid_font_size = size
+            .parse()
+            .ok()
+            .filter(|n| (6..=40).contains(n))
+            .unwrap_or(0);
         settings.hotkeys = Hotkeys {
             close_tab,
             execute_all,
@@ -239,6 +276,67 @@ impl Render for SettingsDialog {
         let density = choices("density", &densities, self.density, cx, |this, i, _, _| {
             this.density = i
         });
+        let null_colors = [
+            "settings.null_dim",
+            "settings.null_red",
+            "settings.null_orange",
+            "settings.null_green",
+            "settings.null_blue",
+        ]
+        .map(tr);
+        let null_color = choices(
+            "null-color",
+            &null_colors,
+            self.null_color,
+            cx,
+            |this, i, _, _| this.null_color = i,
+        );
+        let dates = [
+            "settings.date_stored",
+            "settings.date_dmy",
+            "settings.date_mdy",
+            "settings.date_dots",
+        ]
+        .map(tr);
+        let date_format = choices(
+            "date-format",
+            &dates,
+            self.date_format,
+            cx,
+            |this, i, _, _| this.date_format = i,
+        );
+        let toggle = |id: &'static str, label: &'static str, on: bool, set: fn(&mut Self, bool)| {
+            Checkbox::new(id)
+                .label(tr(label))
+                .checked(on)
+                .on_click(cx.listener(move |this, checked: &bool, _, cx| {
+                    set(this, *checked);
+                    cx.notify();
+                }))
+        };
+        let toggles = v_flex()
+            .gap_1()
+            .child(toggle(
+                "thousands",
+                "settings.thousands",
+                self.thousands,
+                |t, on| t.thousands = on,
+            ))
+            .child(toggle(
+                "row-numbers",
+                "settings.row_numbers",
+                self.row_numbers,
+                |t, on| t.row_numbers = on,
+            ))
+            .child(toggle("zebra", "settings.zebra", self.zebra, |t, on| {
+                t.zebra = on
+            }))
+            .child(toggle(
+                "bold-keys",
+                "settings.bold_keys",
+                self.bold_keys,
+                |t, on| t.bold_keys = on,
+            ));
         let hotkeys: Vec<_> = [
             "settings.execute_all",
             "settings.execute_statement",
@@ -255,7 +353,10 @@ impl Render for SettingsDialog {
         })
         .collect();
         v_flex()
+            .id("settings-form")
             .gap_3()
+            .max_h(px(600.))
+            .overflow_y_scroll()
             .children(
                 self.message
                     .clone()
@@ -267,6 +368,21 @@ impl Render for SettingsDialog {
             .child(theme)
             .child(section("settings.density"))
             .child(density)
+            .child(section("settings.grid"))
+            .child(null_color)
+            .child(date_format)
+            .child(toggles)
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .child(tr("settings.grid_font_size")),
+                    )
+                    .child(div().w_24().child(Input::new(&self.grid_font_size))),
+            )
             .child(section("settings.hotkeys"))
             .children(hotkeys)
             .child(

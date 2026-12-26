@@ -1249,6 +1249,29 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         wait(cx, "two rows", |cx| {
             cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len() == 2)
         });
+        // With row numbers on, the grid has a column of them before those of the data, and the
+        // columns of the data are still found.
+        crate::display::set(&Settings {
+            row_numbers: true,
+            bold_keys: true,
+            ..Default::default()
+        });
+        cx.update(|window, cx| data.update(cx, |this, cx| this.load(window, cx)));
+        wait(cx, "the numbered rows", |cx| {
+            cx.read(|cx| data.read(cx).grid.read(cx).delegate().lead() == 1)
+        });
+        cx.read(|cx| {
+            let grid = data.read(cx).grid.read(cx);
+            let delegate = grid.delegate();
+            assert_eq!(delegate.data_column(0), None);
+            assert_eq!(delegate.data_column(2), Some(1));
+            assert!(delegate.keys.contains("id"), "{:?}", delegate.keys);
+        });
+        crate::display::set(&Settings::default());
+        cx.update(|window, cx| data.update(cx, |this, cx| this.load(window, cx)));
+        wait(cx, "the plain rows", |cx| {
+            cx.read(|cx| data.read(cx).grid.read(cx).delegate().lead() == 0)
+        });
         let out = dir.join("exported");
         std::fs::create_dir_all(&out).unwrap();
         let write = |cx: &mut VisualTestContext, format, scope, name: &str| {

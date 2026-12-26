@@ -228,8 +228,10 @@ impl DataView {
                     TableEvent::ColumnWidthsChanged(widths) => this.grid.update(cx, |grid, _| {
                         let delegate = grid.delegate_mut();
                         let names = delegate.shown_names();
+                        // The row numbers have a width of their own.
+                        let widths = widths.get(delegate.lead()..).unwrap_or_default();
                         if names.len() == widths.len() {
-                            delegate.widths = Some((names, widths.clone()));
+                            delegate.widths = Some((names, widths.to_vec()));
                         }
                     }),
                     _ => {}
@@ -459,6 +461,11 @@ impl DataView {
                             filters.columns = names;
                             cx.notify();
                         });
+                        let keys = columns
+                            .iter()
+                            .filter(|c| c.primary_key)
+                            .map(|c| c.name.clone())
+                            .collect();
                         if let Some(source) = &mut this.source {
                             source.columns = columns;
                         }
@@ -472,6 +479,7 @@ impl DataView {
                             let selected = grid
                                 .selected_cell()
                                 .and_then(|(r, c)| Some((r, grid.delegate().data_column(c)?)));
+                            grid.delegate_mut().keys = keys;
                             grid.delegate_mut().set(page.data, &sort);
                             grid.delegate_mut().quick = quick;
                             grid.clear_selection(cx);

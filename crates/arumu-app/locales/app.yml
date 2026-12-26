@@ -323,3 +323,18 @@ schema.edit_check: { en: Edit check, es: Editar restricción CHECK, ca: Edita la
 schema.check_condition: { en: Condition, es: Condición, ca: Condició, fr: Condition }
 schema.no_checks: { en: No checks found, es: No hay restricciones CHECK, ca: No hi ha restriccions CHECK, fr: Aucune contrainte CHECK }
 tabs.unpin: { en: Unpin (right click), es: Desanclar (clic derecho), ca: Desfixa (clic dret), fr: Désépingler (clic droit) }
+settings.grid: { en: Data grid, es: Rejilla de datos, ca: Graella de dades, fr: Grille de données }
+settings.null_dim: { en: NULL dim, es: NULL tenue, ca: NULL tènue, fr: NULL discret }
+settings.null_red: { en: NULL red, es: NULL rojo, ca: NULL vermell, fr: NULL rouge }
+settings.null_orange: { en: NULL orange, es: NULL naranja, ca: NULL taronja, fr: NULL orange }
+settings.null_green: { en: NULL green, es: NULL verde, ca: NULL verd, fr: NULL vert }
+settings.null_blue: { en: NULL blue, es: NULL azul, ca: NULL blau, fr: NULL bleu }
+settings.date_stored: { en: Dates as stored, es: Fechas como están, ca: Dates com estan, fr: Dates telles quelles }
+settings.date_dmy: { en: 31/12/2024, es: 31/12/2024, ca: 31/12/2024, fr: 31/12/2024 }
+settings.date_mdy: { en: 12/31/2024, es: 12/31/2024, ca: 12/31/2024, fr: 12/31/2024 }
+settings.date_dots: { en: 31.12.2024, es: 31.12.2024, ca: 31.12.2024, fr: 31.12.2024 }
+settings.thousands: { en: Group the digits of big numbers, es: Agrupar los dígitos de los números grandes, ca: Agrupa els dígits dels nombres grans, fr: Grouper les chiffres des grands nombres }
+settings.row_numbers: { en: Row numbers, es: Números de fila, ca: Números de fila, fr: Numéros de ligne }
+settings.zebra: { en: Alternate row colours, es: Alternar el color de las filas, ca: Alterna el color de les files, fr: Alterner la couleur des lignes }
+settings.bold_keys: { en: Primary key columns in bold, es: Columnas de clave primaria en negrita, ca: Columnes de clau primària en negreta, fr: Colonnes de clé primaire en gras }
+settings.grid_font_size: { en: "Grid font size (px, empty for default)", es: "Tamaño de letra de la rejilla (px, vacío por defecto)", ca: "Mida de lletra de la graella (px, buit per defecte)", fr: "Taille de police de la grille (px, vide par défaut)" }

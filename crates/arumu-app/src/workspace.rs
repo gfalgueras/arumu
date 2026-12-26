@@ -837,6 +837,7 @@ impl Workspace {
             return notify_error(window, cx, format!("settings.json: {error}"));
         }
         settings::apply_language(&new);
+        crate::display::set(&new);
         settings::apply_theme(&new.theme, Some(window), cx);
         settings::bind_keys(Some(&self.settings.hotkeys), &new.hotkeys, cx);
         self.settings = new;

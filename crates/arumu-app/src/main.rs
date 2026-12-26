@@ -8,6 +8,7 @@ mod completion;
 mod connection_form;
 mod data_view;
 mod default_kind;
+mod display;
 mod export_db;
 mod filters;
 mod grid;
@@ -80,6 +81,7 @@ fn main() {
         .run(move |cx| {
             gpui_component::init(cx);
             settings::apply_language(&settings);
+            display::set(&settings);
             settings::install_theme(cx);
             settings::apply_theme(&settings.theme, None, cx);
             settings::bind_keys(None, &settings.hotkeys, cx);

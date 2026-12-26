@@ -80,6 +80,10 @@ pub struct Grid {
     pub found: BTreeSet<(usize, usize)>,
     /// The one of them the search is on.
     pub current_match: Option<(usize, usize)>,
+    /// The columns of the primary key, by name, which the settings can have in bold.
+    pub keys: BTreeSet<String>,
+    /// Whether the first column of the table counts the rows, as the settings ask.
+    numbered: bool,
 }
 
 /// The columns sorted by once `change` is made: alone, or among the ones there were, where the
@@ -183,12 +187,20 @@ impl Grid {
 
     /// The column of the data that the table's column `shown` stands for.
     pub fn data_column(&self, shown: usize) -> Option<usize> {
-        self.shown.get(shown).copied()
+        self.shown.get(shown.checked_sub(self.lead())?).copied()
+    }
+
+    /// How many columns of the table come before the ones of the data: the row numbers.
+    pub fn lead(&self) -> usize {
+        usize::from(self.numbered)
     }
 
     /// The table's column that shows the column `data` of the data, if it is not hidden.
     pub fn shown_column(&self, data: usize) -> Option<usize> {
-        self.shown.iter().position(|&i| i == data)
+        self.shown
+            .iter()
+            .position(|&i| i == data)
+            .map(|at| at + self.lead())
     }
 
     pub fn set(&mut self, data: Rows, sort: &[Sort]) {
@@ -200,10 +212,19 @@ impl Grid {
             shown = (0..data.columns.len()).collect();
         }
         let names: Vec<String> = shown.iter().map(|&i| data.columns[i].clone()).collect();
-        self.columns = shown
-            .iter()
-            .enumerate()
-            .map(|(position, &i)| {
+        self.numbered = crate::display::current().row_numbers;
+        let numbers = self.numbered.then(|| {
+            let digits = data.rows.len().max(1).to_string().len();
+            Column::new("#", "#")
+                .width(px(24. + digits as f32 * 8.))
+                .text_right()
+                .resizable(false)
+                .movable(false)
+                .selectable(false)
+        });
+        self.columns = numbers
+            .into_iter()
+            .chain(shown.iter().enumerate().map(|(position, &i)| {
                 let name = &data.columns[i];
                 let longest = data
                     .rows
@@ -229,7 +250,7 @@ impl Grid {
                     Some(SortDirection::Descending) => column.descending(),
                     None => column.sortable(),
                 }
-            })
+            }))
             .collect();
         self.data = data;
         self.shown = shown;
@@ -424,6 +445,25 @@ impl TableDelegate for Grid {
         window.defer(cx, move |window, cx| on_sort(change, window, cx));
     }
 
+    fn render_th(
+        &mut self,
+        col_ix: usize,
+        _: &mut Window,
+        cx: &mut Context<TableState<Self>>,
+    ) -> impl IntoElement {
+        let name = self.columns[col_ix].name.clone();
+        let key = self
+            .data_column(col_ix)
+            .and_then(|i| self.data.columns.get(i));
+        let bold =
+            crate::display::current().bold_keys && key.is_some_and(|k| self.keys.contains(k));
+        let _ = cx;
+        div()
+            .w_full()
+            .when(bold, |th| th.font_weight(gpui::FontWeight::BOLD))
+            .child(name)
+    }
+
     fn render_td(
         &mut self,
         row_ix: usize,
@@ -431,6 +471,17 @@ impl TableDelegate for Grid {
         _: &mut Window,
         cx: &mut Context<TableState<Self>>,
     ) -> impl IntoElement {
+        if self.numbered && col_ix == 0 {
+            return div()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_end()
+                .text_xs()
+                .text_color(cx.theme().muted_foreground)
+                .child((row_ix + 1).to_string())
+                .into_any_element();
+        }
         // The table counts the columns it shows; the rest of the program, those of the data.
         let Some(col_ix) = self.data_column(col_ix) else {
             return div().into_any_element();
@@ -470,13 +521,25 @@ impl TableDelegate for Grid {
                 cx.notify();
             }));
         // `text-xs`, and NULL in italics and a dimmer slate, as in the Electron grid.
-        let text = div().w_full().truncate().text_xs();
+        let options = crate::display::current();
+        let text = div().w_full().truncate();
+        let text = match options.grid_font_size {
+            0 => text.text_xs(),
+            size => text.text_size(px(size as f32)),
+        };
+        let null_color = match options.null_color.as_str() {
+            "red" => cx.theme().danger,
+            "orange" => cx.theme().warning,
+            "green" => cx.theme().success,
+            "blue" => cx.theme().info,
+            _ => cx.theme().muted_foreground.opacity(0.7),
+        };
         let cell = cell.child(match value.and_then(display) {
-            Some(value) => text.child(value),
-            None => text
-                .italic()
-                .text_color(cx.theme().muted_foreground.opacity(0.7))
-                .child("NULL"),
+            Some(value) => match crate::display::shown(&value, &options) {
+                Some(changed) => text.child(SharedString::from(changed)),
+                None => text.child(value),
+            },
+            None => text.italic().text_color(null_color).child("NULL"),
         });
         let grid = cx.weak_entity();
         cell.context_menu(move |menu, window, cx| cell_menu(&grid, at, menu, window, cx))
@@ -564,6 +627,36 @@ mod tests {
         assert_eq!(grid.find("an"), [(0, 1), (2, 1)]);
         assert_eq!(grid.shown_column(1), Some(1));
         assert_eq!(grid.shown_column(2), None);
+    }
+
+    #[test]
+    fn row_numbers_shift_the_columns_of_the_table() {
+        use super::Grid;
+        use arumu_core::storage::Settings;
+        let data = || Rows {
+            columns: vec!["a".into(), "b".into()],
+            rows: vec![vec![Value::text("1"), Value::text("2")]],
+            truncated: false,
+        };
+        let mut grid = Grid::default();
+        grid.set(data(), &[]);
+        assert_eq!(
+            (grid.lead(), grid.data_column(0), grid.shown_column(1)),
+            (0, Some(0), Some(1))
+        );
+        crate::display::set(&Settings {
+            row_numbers: true,
+            ..Default::default()
+        });
+        let mut grid = Grid::default();
+        grid.set(data(), &[]);
+        assert_eq!(grid.lead(), 1);
+        // The first column of the table is the numbers; the others are those of the data.
+        assert_eq!(grid.data_column(0), None);
+        assert_eq!(grid.data_column(2), Some(1));
+        assert_eq!(grid.shown_column(0), Some(1));
+        assert_eq!(grid.columns.len(), 3);
+        crate::display::set(&Settings::default());
     }
 
     #[test]

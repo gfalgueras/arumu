@@ -32,7 +32,7 @@ pub fn striped_table<D: TableDelegate>(
     let grid = grid.clone();
     div()
         .size_full()
-        .child(DataTable::new(&grid).stripe(true))
+        .child(DataTable::new(&grid).stripe(!crate::display::current().plain_rows))
         .on_prepaint(move |bounds, window, cx| {
             if *height.read(cx) != bounds.size.height {
                 height.update(cx, |height, _| *height = bounds.size.height);

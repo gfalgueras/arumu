@@ -170,6 +170,19 @@ pub struct Settings {
     /// `standard` or `compact`.
     pub menu_density: String,
     pub hotkeys: Hotkeys,
+    /// How the grids show values: `red`, `orange`, `green`, `blue` for NULL, or empty for dim.
+    pub null_color: String,
+    /// Group the digits of big numbers.
+    pub thousands: bool,
+    /// `dmy`, `mdy`, `dots`, or empty for dates as they are stored.
+    pub date_format: String,
+    pub row_numbers: bool,
+    /// No alternating background in the rows of a grid.
+    pub plain_rows: bool,
+    /// Primary-key columns have bold headers.
+    pub bold_keys: bool,
+    /// Pixels; zero for the default size.
+    pub grid_font_size: u32,
     #[serde(flatten)]
     pub other: Map<String, Json>,
 }
