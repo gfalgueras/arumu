@@ -11,6 +11,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 
+use crate::accounts_dialog::AccountManager;
 use crate::bulk_edit::BulkEdit;
 use crate::compare_tables::CompareTables;
 use crate::copy_table::{CopyTable, Destination};
@@ -39,6 +40,8 @@ pub(crate) enum TreeAction {
     OpenData,
     OpenStructure,
     CopyName,
+    /// The accounts of the server and what each may do.
+    Accounts,
     /// Changes the engine, collation or comment of several tables.
     BulkEdit,
     /// Shows what differs between the structure of the table and another one.
@@ -109,6 +112,7 @@ impl TreeAction {
             TreeAction::CopyTable => "tree.copy_table",
             TreeAction::InsertFiles => "tree.insert_files",
             TreeAction::CompareTables => "tree.compare_tables",
+            TreeAction::Accounts => "tree.accounts",
             TreeAction::BulkEdit => "tree.bulk_edit",
             TreeAction::InsertName => "tree.insert_name",
             TreeAction::CopyCreate => "tree.copy_create",
@@ -177,7 +181,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
                 vec![]
             },
             if *connected && manage {
-                vec![CreateDatabase]
+                vec![CreateDatabase, Accounts]
             } else {
                 vec![]
             },
@@ -448,6 +452,9 @@ impl Workspace {
             ) => self.open_maintenance(connection, name, window, cx),
             (TreeAction::CreateDatabase, Node::Connection { name, .. }) => {
                 self.open_database_form(name, None, window, cx)
+            }
+            (TreeAction::Accounts, Node::Connection { name, .. }) => {
+                self.open_accounts(name, window, cx)
             }
             (
                 TreeAction::AlterDatabase,
@@ -773,6 +780,37 @@ impl Workspace {
         window.open_dialog(cx, move |dialog, _, _| {
             dialog.title(title.clone()).w(px(640.)).child(view.clone())
         });
+    }
+
+    /// A dialog with the accounts of the server, which it lists with their privileges.
+    pub(crate) fn open_accounts(
+        &mut self,
+        connection: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let driver = session.driver.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let listing = driver.clone();
+            let databases = backend::run(async move { listing.databases().await }).await;
+            let _ = this.update_in(cx, |this, window, cx| match databases {
+                Ok(databases) => {
+                    let view = cx.new(|cx| AccountManager::new(driver, databases, window, cx));
+                    this.accounts = Some(view.clone());
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        dialog
+                            .title(tr("tree.accounts"))
+                            .w(px(760.))
+                            .child(view.clone())
+                    });
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// A dialog to give several tables of a database the same engine, collation or comment.

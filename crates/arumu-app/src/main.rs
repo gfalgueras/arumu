@@ -1,6 +1,7 @@
 // No console window beside the application on Windows.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod accounts_dialog;
 mod assets;
 mod backend;
 mod batch;

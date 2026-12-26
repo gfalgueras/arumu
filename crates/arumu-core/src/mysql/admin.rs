@@ -8,6 +8,7 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row};
 
 use super::{MySqlDriver, optional_string, string, to_rows};
+use crate::accounts::{Account, AccountChange, checked, held_in_grants};
 use crate::admin::{
     Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause,
     first_row, index_columns, index_method, shares,
@@ -205,6 +206,74 @@ impl MySqlDriver {
     }
 }
 
+/// What can be granted on the whole server, and on a database.
+const MYSQL_GLOBAL_PRIVILEGES: &[&str] = &[
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "CREATE",
+    "DROP",
+    "REFERENCES",
+    "INDEX",
+    "ALTER",
+    "CREATE TEMPORARY TABLES",
+    "LOCK TABLES",
+    "EXECUTE",
+    "CREATE VIEW",
+    "SHOW VIEW",
+    "CREATE ROUTINE",
+    "ALTER ROUTINE",
+    "EVENT",
+    "TRIGGER",
+    "RELOAD",
+    "SHUTDOWN",
+    "PROCESS",
+    "FILE",
+    "SHOW DATABASES",
+    "SUPER",
+    "REPLICATION SLAVE",
+    "REPLICATION CLIENT",
+    "CREATE USER",
+    "GRANT OPTION",
+];
+const MYSQL_DATABASE_PRIVILEGES: &[&str] = &[
+    "SELECT",
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "CREATE",
+    "DROP",
+    "REFERENCES",
+    "INDEX",
+    "ALTER",
+    "CREATE TEMPORARY TABLES",
+    "LOCK TABLES",
+    "EXECUTE",
+    "CREATE VIEW",
+    "SHOW VIEW",
+    "CREATE ROUTINE",
+    "ALTER ROUTINE",
+    "EVENT",
+    "TRIGGER",
+    "GRANT OPTION",
+];
+
+impl MySqlDriver {
+    /// `'name'@'host'`.
+    fn account_name(&self, account: &Account) -> String {
+        format!(
+            "{}@{}",
+            self.escape_literal(&account.name),
+            self.escape_literal(if account.host.is_empty() {
+                "%"
+            } else {
+                &account.host
+            })
+        )
+    }
+}
+
 #[async_trait]
 impl Admin for MySqlDriver {
     async fn indexes(&self, database: &str, table: &str) -> Result<Vec<IndexInfo>> {
@@ -290,6 +359,126 @@ impl Admin for MySqlDriver {
 
     fn supports_checks(&self) -> bool {
         true
+    }
+
+    fn supports_accounts(&self) -> bool {
+        true
+    }
+
+    async fn accounts(&self) -> Result<Vec<Account>> {
+        let rows = self
+            .text_rows("SELECT User, Host FROM mysql.user ORDER BY User, Host")
+            .await?;
+        let text = |value: Option<&Value>| match value {
+            Some(Value::Text(text)) => text.to_string(),
+            _ => String::new(),
+        };
+        Ok(rows
+            .rows
+            .iter()
+            .map(|row| Account {
+                name: text(row.first()),
+                host: text(row.get(1)),
+            })
+            .collect())
+    }
+
+    fn privilege_names(&self, scope: &str) -> &'static [&'static str] {
+        if scope.is_empty() {
+            MYSQL_GLOBAL_PRIVILEGES
+        } else {
+            MYSQL_DATABASE_PRIVILEGES
+        }
+    }
+
+    async fn privileges(&self, account: &Account, scope: &str) -> Result<Vec<String>> {
+        let rows = self
+            .text_rows(&format!("SHOW GRANTS FOR {}", self.account_name(account)))
+            .await?;
+        let grants: Vec<String> = rows
+            .rows
+            .iter()
+            .filter_map(|row| match row.first() {
+                Some(Value::Text(text)) => Some(text.to_string()),
+                _ => None,
+            })
+            .collect();
+        Ok(held_in_grants(&grants, scope, self.privilege_names(scope)))
+    }
+
+    fn account_change_sql(&self, change: &AccountChange) -> Result<Vec<String>> {
+        let target = |scope: &str| {
+            if scope.is_empty() {
+                "*.*".to_owned()
+            } else {
+                // `_` and `%` in the name of a database are wildcards in a grant.
+                format!(
+                    "{}.*",
+                    self.escape_identifier(&scope.replace('_', "\\_").replace('%', "\\%"))
+                )
+            }
+        };
+        Ok(match change {
+            AccountChange::Create { account, password } => {
+                if account.name.is_empty() {
+                    return Err(Error::Invalid("an account needs a name".into()));
+                }
+                let name = self.account_name(account);
+                if password.is_empty() {
+                    vec![format!("CREATE USER {name}")]
+                } else {
+                    vec![format!(
+                        "CREATE USER {name} IDENTIFIED BY {}",
+                        self.escape_literal(password)
+                    )]
+                }
+            }
+            AccountChange::Drop(account) => {
+                vec![format!("DROP USER {}", self.account_name(account))]
+            }
+            AccountChange::Password { account, password } => vec![format!(
+                "ALTER USER {} IDENTIFIED BY {}",
+                self.account_name(account),
+                self.escape_literal(password)
+            )],
+            AccountChange::Grant {
+                account,
+                scope,
+                privileges,
+            } => {
+                let privileges = checked(privileges, self.privilege_names(scope))?;
+                let option = privileges.iter().any(|p| p == "GRANT OPTION");
+                let plain: Vec<&str> = privileges
+                    .iter()
+                    .filter(|p| *p != "GRANT OPTION")
+                    .map(String::as_str)
+                    .collect();
+                vec![format!(
+                    "GRANT {} ON {} TO {}{}",
+                    if plain.is_empty() {
+                        "USAGE".to_owned()
+                    } else {
+                        plain.join(", ")
+                    },
+                    target(scope),
+                    self.account_name(account),
+                    if option { " WITH GRANT OPTION" } else { "" }
+                )]
+            }
+            AccountChange::Revoke {
+                account,
+                scope,
+                privileges,
+            } => {
+                let privileges = checked(privileges, self.privilege_names(scope))?;
+                vec![format!(
+                    "REVOKE {} ON {} FROM {}",
+                    privileges.join(", "),
+                    target(scope),
+                    self.account_name(account)
+                )]
+            }
+        })
     }
 
     fn index_methods(&self) -> &'static [&'static str] {

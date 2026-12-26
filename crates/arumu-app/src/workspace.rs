@@ -129,6 +129,7 @@ pub struct Workspace {
     pub(crate) find_text: Option<Entity<crate::find_text::FindText>>,
     /// The edit of several tables last opened.
     pub(crate) bulk_edit: Option<Entity<crate::bulk_edit::BulkEdit>>,
+    pub(crate) accounts: Option<Entity<crate::accounts_dialog::AccountManager>>,
     /// The comparison of two tables last opened.
     pub(crate) compare_tables: Option<Entity<crate::compare_tables::CompareTables>>,
     /// The insert of files last opened.
@@ -266,6 +267,7 @@ impl Workspace {
             insert_files: None,
             compare_tables: None,
             bulk_edit: None,
+            accounts: None,
             table_name: None,
             settings_subscription: None,
             close_confirmed: false,

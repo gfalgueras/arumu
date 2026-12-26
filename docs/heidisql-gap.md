@@ -83,7 +83,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] E6. Table maintenance for several tables at once (check, analyze, optimize, repair; database menu)
 - [x] E7. Copy a table (structure and rows) to another database or server of the same kind (table menu)
 - [x] E8. Compare the structure of two tables (columns, indexes, foreign keys, checks) from the table menu
-- [ ] E9. User manager (users, privileges, grants) (MySQL and PostgreSQL)
+- [x] E9. Users and privileges (MySQL: accounts, host, privileges on the server or a database; PostgreSQL: roles, attributes and database privileges); statements are shown before they run
 - [x] E10. Command statistics (uptime is in Server information)
 - [x] E11. Flush privileges, tables, logs and other FLUSH commands (MySQL)
 - [x] E12. Export and import the saved connections (connection menu; passwords are never written or read)

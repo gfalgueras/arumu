@@ -176,7 +176,8 @@ def db_users():
     """The test user, for the network address and for the socket."""
     made = client("CREATE USER IF NOT EXISTS 'arumu'@'127.0.0.1' IDENTIFIED BY 'arumu';"
                   "CREATE USER IF NOT EXISTS 'arumu'@'localhost' IDENTIFIED BY 'arumu';"
-                  "GRANT ALL ON *.* TO 'arumu'@'127.0.0.1';GRANT ALL ON *.* TO 'arumu'@'localhost'")
+                  "GRANT ALL ON *.* TO 'arumu'@'127.0.0.1' WITH GRANT OPTION;"
+                  "GRANT ALL ON *.* TO 'arumu'@'localhost' WITH GRANT OPTION")
     print(made.stderr.strip(), end="")
     return made.returncode
 

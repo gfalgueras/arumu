@@ -439,6 +439,7 @@ async fn postgres() {
     let (settings, status) = driver.variables().await.unwrap();
     assert!(!settings.rows.is_empty() && !status.rows.is_empty());
     cancels(driver.clone(), db, "SELECT pg_sleep(30)").await;
+    roles(&driver, db).await;
 
     driver.close().await;
     run(
@@ -720,4 +721,85 @@ async fn sqlite_rebuilds_tables() {
     // The foreign keys are on again for the next script.
     assert_eq!(count(&driver, "PRAGMA foreign_keys").await, "1");
     std::fs::remove_file(path).unwrap();
+}
+
+/// Roles are the accounts of PostgreSQL: attributes at the server, privileges on a database.
+async fn roles(driver: &Connection, db: &str) {
+    assert!(driver.supports_accounts());
+    let _ = run(driver, db, "DROP ROLE IF EXISTS arumu_probe").await;
+    let account = Account {
+        name: "arumu_probe".into(),
+        host: String::new(),
+    };
+    let make = |change: AccountChange| async move {
+        for sql in driver.account_change_sql(&change).unwrap() {
+            run(driver, db, &sql)
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+    };
+    make(AccountChange::Create {
+        account: account.clone(),
+        password: "it's \\ ok".into(),
+    })
+    .await;
+    assert!(driver.accounts().await.unwrap().contains(&account));
+    assert_eq!(driver.privileges(&account, "").await.unwrap(), ["LOGIN"]);
+
+    make(AccountChange::Grant {
+        account: account.clone(),
+        scope: String::new(),
+        privileges: vec!["CREATEDB".into()],
+    })
+    .await;
+    assert_eq!(
+        driver.privileges(&account, "").await.unwrap(),
+        ["LOGIN", "CREATEDB"]
+    );
+    make(AccountChange::Revoke {
+        account: account.clone(),
+        scope: String::new(),
+        privileges: vec!["CREATEDB".into()],
+    })
+    .await;
+    assert_eq!(driver.privileges(&account, "").await.unwrap(), ["LOGIN"]);
+
+    assert!(driver.privileges(&account, db).await.unwrap().is_empty());
+    make(AccountChange::Grant {
+        account: account.clone(),
+        scope: db.into(),
+        privileges: vec!["CONNECT".into(), "TEMPORARY".into()],
+    })
+    .await;
+    let mut held = driver.privileges(&account, db).await.unwrap();
+    held.sort();
+    assert_eq!(held, ["CONNECT", "TEMPORARY"]);
+    make(AccountChange::Revoke {
+        account: account.clone(),
+        scope: db.into(),
+        privileges: vec!["TEMPORARY".into()],
+    })
+    .await;
+    assert_eq!(driver.privileges(&account, db).await.unwrap(), ["CONNECT"]);
+    make(AccountChange::Password {
+        account: account.clone(),
+        password: "other".into(),
+    })
+    .await;
+    let bad = AccountChange::Grant {
+        account: account.clone(),
+        scope: db.into(),
+        privileges: vec!["SUPERUSER".into()],
+    };
+    assert!(driver.account_change_sql(&bad).is_err());
+
+    // A role that holds a privilege cannot be dropped until it is revoked.
+    make(AccountChange::Revoke {
+        account: account.clone(),
+        scope: db.into(),
+        privileges: vec!["CONNECT".into()],
+    })
+    .await;
+    make(AccountChange::Drop(account.clone())).await;
+    assert!(!driver.accounts().await.unwrap().contains(&account));
 }

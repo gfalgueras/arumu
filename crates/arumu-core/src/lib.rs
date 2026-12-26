@@ -1,6 +1,7 @@
 //! Everything Arumu does that is not drawing: database access, SQL building and
 //! the files in `~/.arumu`. Has no UI dependencies, so it is testable headless.
 
+pub mod accounts;
 pub mod admin;
 pub mod bulk;
 pub mod compare;
@@ -21,6 +22,7 @@ pub mod tunnel;
 pub mod types;
 pub mod xlsx;
 
+pub use accounts::{Account, AccountChange};
 pub use admin::{
     Admin, CancelHandle, CheckConstraint, Collation, ColumnInfo, Definition, ForeignKey, IndexInfo,
     IndexKind, Position, SchemaChange, TableOptions, TableState, TypeFamily,

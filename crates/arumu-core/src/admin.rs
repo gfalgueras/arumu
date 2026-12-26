@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
+use crate::accounts::{Account, AccountChange};
 use crate::sql::{Syntax, objects};
 use crate::{DbObject, Dialect, Error, Result, Rows, Value};
 
@@ -387,6 +388,27 @@ pub trait Admin: Dialect + Send + Sync {
     async fn checks(&self, database: &str, table: &str) -> Result<Vec<CheckConstraint>>;
     /// Whether checks can be added and dropped.
     fn supports_checks(&self) -> bool;
+    /// Whether the server has accounts to manage.
+    fn supports_accounts(&self) -> bool {
+        false
+    }
+    async fn accounts(&self) -> Result<Vec<Account>> {
+        Ok(Vec::new())
+    }
+    /// What can be granted at `scope`: `""` for the whole server or the role itself, else a database.
+    fn privilege_names(&self, _scope: &str) -> &'static [&'static str] {
+        &[]
+    }
+    /// What `account` holds at `scope`.
+    async fn privileges(&self, _account: &Account, _scope: &str) -> Result<Vec<String>> {
+        Ok(Vec::new())
+    }
+    /// The statements that make `change`, which are shown before they are run.
+    fn account_change_sql(&self, _change: &AccountChange) -> Result<Vec<String>> {
+        Err(Error::Invalid(
+            "this server has no accounts to manage".into(),
+        ))
+    }
     /// The methods an index can be made with, besides the default.
     fn index_methods(&self) -> &'static [&'static str] {
         &[]

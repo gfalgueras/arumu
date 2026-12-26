@@ -8,7 +8,8 @@ use arumu_core::sql::objects::Template;
 use arumu_core::storage::{Settings, Storage};
 use arumu_core::transfer::ExportFormat;
 use arumu_core::{
-    CancelHandle, CellValue, ColumnInfo, Connection, Position, RowEdit, SchemaChange, Value,
+    Account, AccountChange, CancelHandle, CellValue, ColumnInfo, Connection, Position, RowEdit,
+    SchemaChange, Value,
 };
 use gpui::{
     App as GpuiApp, AppContext as _, Context, Empty, Entity, IntoElement, Modifiers, MouseButton,
@@ -2698,6 +2699,67 @@ fn views_routines_and_triggers_show_in_the_tree(cx: &mut TestAppContext) {
             .unwrap()
     };
     assert_eq!(options.comment.as_deref(), Some("bulk comment"));
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+    // The accounts of the server: one is made, given a privilege, and dropped.
+    cx.update(|window, cx| {
+        let connection = Node::Connection {
+            name: name.clone(),
+            connected: true,
+        };
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&connection, TreeAction::Accounts, window, cx)
+        })
+    });
+    wait(cx, "the account manager", |cx| {
+        cx.read(|cx| workspace.read(cx).accounts.is_some())
+    });
+    let accounts = cx.read(|cx| workspace.read(cx).accounts.clone().unwrap());
+    let probe = Account {
+        name: "ui_probe".into(),
+        host: "%".into(),
+    };
+    execute(
+        cx,
+        &driver,
+        vec!["DROP USER IF EXISTS 'ui_probe'@'%'".into()],
+    );
+    cx.update(|window, cx| {
+        accounts.update(cx, |this, cx| {
+            let create = AccountChange::Create {
+                account: probe.clone(),
+                password: "secret".into(),
+            };
+            this.apply(vec![create], window, cx)
+        })
+    });
+    wait(cx, "the new account", |cx| {
+        cx.read(|cx| accounts.read(cx).accounts().contains(&probe))
+    });
+    let at = cx.read(|cx| {
+        let list = accounts.read(cx);
+        list.accounts().iter().position(|a| *a == probe).unwrap()
+    });
+    cx.update(|window, cx| {
+        accounts.update(cx, |this, cx| {
+            this.select(at, window, cx);
+            this.toggle("PROCESS", true, cx);
+            this.save_privileges(window, cx)
+        })
+    });
+    cx.run_until_parked();
+    let accept = cx.debug_bounds("accept").expect("the statements are shown");
+    cx.simulate_click(accept.center(), Modifiers::default());
+    wait(cx, "the privilege", |cx| {
+        cx.read(|cx| accounts.read(cx).held() == ["PROCESS"])
+    });
+    cx.update(|window, cx| {
+        accounts.update(cx, |this, cx| {
+            this.apply(vec![AccountChange::Drop(probe.clone())], window, cx)
+        })
+    });
+    wait(cx, "the account to go", |cx| {
+        cx.read(|cx| !accounts.read(cx).accounts().contains(&probe))
+    });
     cx.update(|window, cx| window.close_all_dialogs(cx));
     // The table goes to another database, with its rows.
     let other = format!("{db}_copy");

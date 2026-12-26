@@ -13,6 +13,7 @@ use tokio_postgres::types::private::BytesMut;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
+use crate::accounts::{Account, AccountChange, checked};
 use crate::admin::{
     Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause, first_row,
     index_columns, index_method, shares,
@@ -566,6 +567,17 @@ impl Driver for PostgresDriver {
     }
 }
 
+/// What a role can be, and what can be granted on a database.
+const ROLE_ATTRIBUTES: &[&str] = &[
+    "LOGIN",
+    "SUPERUSER",
+    "CREATEDB",
+    "CREATEROLE",
+    "REPLICATION",
+    "BYPASSRLS",
+];
+const DATABASE_PRIVILEGES: &[&str] = &["CONNECT", "CREATE", "TEMPORARY"];
+
 #[async_trait]
 impl Admin for PostgresDriver {
     async fn indexes(&self, database: &str, table: &str) -> Result<Vec<IndexInfo>> {
@@ -636,6 +648,135 @@ impl Admin for PostgresDriver {
 
     fn supports_checks(&self) -> bool {
         true
+    }
+
+    fn supports_accounts(&self) -> bool {
+        true
+    }
+
+    async fn accounts(&self) -> Result<Vec<Account>> {
+        let sql = "SELECT rolname FROM pg_roles WHERE rolname !~ '^pg_' ORDER BY rolname";
+        let rows = self.catalog(self.default_database(), sql).await?;
+        Ok(rows
+            .iter()
+            .map(|row| Account {
+                name: text(row.first()),
+                host: String::new(),
+            })
+            .collect())
+    }
+
+    fn privilege_names(&self, scope: &str) -> &'static [&'static str] {
+        if scope.is_empty() {
+            ROLE_ATTRIBUTES
+        } else {
+            DATABASE_PRIVILEGES
+        }
+    }
+
+    async fn privileges(&self, account: &Account, scope: &str) -> Result<Vec<String>> {
+        let role = self.escape_literal(&account.name);
+        if scope.is_empty() {
+            let sql = format!(
+                "SELECT rolcanlogin, rolsuper, rolcreatedb, rolcreaterole, rolreplication, \
+                 rolbypassrls FROM pg_roles WHERE rolname = {role}"
+            );
+            let rows = self.catalog(self.default_database(), &sql).await?;
+            let row = rows.first().cloned().unwrap_or_default();
+            // In the order of `ROLE_ATTRIBUTES`.
+            let held = [
+                "LOGIN",
+                "SUPERUSER",
+                "CREATEDB",
+                "CREATEROLE",
+                "REPLICATION",
+                "BYPASSRLS",
+            ];
+            return Ok(held
+                .iter()
+                .zip(&row)
+                .filter(|(_, value)| matches!(value, Value::Text(t) if &**t == "t"))
+                .map(|(name, _)| (*name).to_owned())
+                .collect());
+        }
+        // What is granted to the role itself, not what it gets from PUBLIC or other roles.
+        let sql = format!(
+            "SELECT a.privilege_type FROM pg_database d, aclexplode(d.datacl) a \
+             WHERE d.datname = {} AND a.grantee = (SELECT oid FROM pg_roles WHERE rolname = {role}) \
+             ORDER BY 1",
+            self.escape_literal(scope)
+        );
+        let rows = self.catalog(self.default_database(), &sql).await?;
+        Ok(rows.iter().map(|r| text(r.first())).collect())
+    }
+
+    fn account_change_sql(&self, change: &AccountChange) -> Result<Vec<String>> {
+        let role = |account: &Account| self.escape_identifier(&account.name);
+        Ok(match change {
+            AccountChange::Create { account, password } => {
+                if account.name.is_empty() {
+                    return Err(Error::Invalid("an account needs a name".into()));
+                }
+                if password.is_empty() {
+                    vec![format!("CREATE ROLE {} WITH LOGIN", role(account))]
+                } else {
+                    vec![format!(
+                        "CREATE ROLE {} WITH LOGIN PASSWORD {}",
+                        role(account),
+                        self.escape_literal(password)
+                    )]
+                }
+            }
+            AccountChange::Drop(account) => vec![format!("DROP ROLE {}", role(account))],
+            AccountChange::Password { account, password } => vec![format!(
+                "ALTER ROLE {} WITH PASSWORD {}",
+                role(account),
+                self.escape_literal(password)
+            )],
+            AccountChange::Grant {
+                account,
+                scope,
+                privileges,
+            } => {
+                let privileges = checked(privileges, self.privilege_names(scope))?;
+                if scope.is_empty() {
+                    vec![format!(
+                        "ALTER ROLE {} WITH {}",
+                        role(account),
+                        privileges.join(" ")
+                    )]
+                } else {
+                    vec![format!(
+                        "GRANT {} ON DATABASE {} TO {}",
+                        privileges.join(", "),
+                        self.escape_identifier(scope),
+                        role(account)
+                    )]
+                }
+            }
+            AccountChange::Revoke {
+                account,
+                scope,
+                privileges,
+            } => {
+                let privileges = checked(privileges, self.privilege_names(scope))?;
+                if scope.is_empty() {
+                    let off: Vec<String> = privileges.iter().map(|p| format!("NO{p}")).collect();
+                    vec![format!(
+                        "ALTER ROLE {} WITH {}",
+                        role(account),
+                        off.join(" ")
+                    )]
+                } else {
+                    vec![format!(
+                        "REVOKE {} ON DATABASE {} FROM {}",
+                        privileges.join(", "),
+                        self.escape_identifier(scope),
+                        role(account)
+                    )]
+                }
+            }
+        })
     }
 
     fn index_methods(&self) -> &'static [&'static str] {

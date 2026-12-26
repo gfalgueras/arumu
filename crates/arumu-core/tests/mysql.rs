@@ -429,3 +429,101 @@ async fn structure_import_export_and_server() {
         .await
         .unwrap();
 }
+
+async fn make(driver: &MySqlDriver, change: AccountChange) {
+    for sql in driver.account_change_sql(&change).unwrap() {
+        one(driver, None, &sql)
+            .await
+            .unwrap_or_else(|e| panic!("{sql}: {e}"));
+    }
+}
+
+#[tokio::test]
+async fn accounts_and_privileges() {
+    let Some(driver) = driver().await else {
+        eprintln!("skipped: ARUMU_TEST_MYSQL is not set");
+        return;
+    };
+    assert!(driver.supports_accounts());
+    let db = "arumu_acc_db";
+    for sql in [
+        "DROP DATABASE IF EXISTS arumu_acc_db",
+        "CREATE DATABASE arumu_acc_db",
+        "DROP USER IF EXISTS 'arumu_probe'@'%'",
+    ] {
+        one(&driver, None, sql).await.unwrap();
+    }
+    let account = Account {
+        name: "arumu_probe".into(),
+        host: "%".into(),
+    };
+    // A password with the characters that need escaping.
+    make(
+        &driver,
+        AccountChange::Create {
+            account: account.clone(),
+            password: "it's \\ ok".into(),
+        },
+    )
+    .await;
+    assert!(driver.accounts().await.unwrap().contains(&account));
+    assert!(driver.privileges(&account, db).await.unwrap().is_empty());
+
+    let grant = |scope: &str, privileges: &[&str]| AccountChange::Grant {
+        account: account.clone(),
+        scope: scope.into(),
+        privileges: privileges.iter().map(|p| (*p).to_owned()).collect(),
+    };
+    make(&driver, grant(db, &["SELECT", "INSERT", "GRANT OPTION"])).await;
+    assert_eq!(
+        driver.privileges(&account, db).await.unwrap(),
+        ["GRANT OPTION", "INSERT", "SELECT"]
+    );
+    make(&driver, grant("", &["PROCESS"])).await;
+    assert_eq!(driver.privileges(&account, "").await.unwrap(), ["PROCESS"]);
+    make(
+        &driver,
+        AccountChange::Revoke {
+            account: account.clone(),
+            scope: db.into(),
+            privileges: vec!["INSERT".into()],
+        },
+    )
+    .await;
+    assert_eq!(
+        driver.privileges(&account, db).await.unwrap(),
+        ["GRANT OPTION", "SELECT"]
+    );
+    // The change a form makes from what is held to what is wanted.
+    let held = driver.privileges(&account, db).await.unwrap();
+    let wanted = vec!["DELETE".to_owned(), "SELECT".to_owned()];
+    for change in arumu_core::accounts::privilege_changes(&account, db, &held, &wanted) {
+        make(&driver, change).await;
+    }
+    assert_eq!(
+        driver.privileges(&account, db).await.unwrap(),
+        ["DELETE", "SELECT"]
+    );
+
+    make(
+        &driver,
+        AccountChange::Password {
+            account: account.clone(),
+            password: "other".into(),
+        },
+    )
+    .await;
+    assert!(
+        driver
+            .account_change_sql(&grant(db, &["SELECT; DROP USER x"]))
+            .is_err()
+    );
+    // `SUPER` is for the whole server only.
+    assert!(driver.account_change_sql(&grant(db, &["SUPER"])).is_err());
+
+    make(&driver, AccountChange::Drop(account.clone())).await;
+    assert!(!driver.accounts().await.unwrap().contains(&account));
+    one(&driver, None, "DROP DATABASE arumu_acc_db")
+        .await
+        .unwrap();
+}

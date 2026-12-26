@@ -393,3 +393,15 @@ schema.descending: { en: Descending, es: Descendente, ca: Descendent, fr: Décro
 data.batch: { en: Batch, es: Lote, ca: Lot, fr: Lot }
 data.batch_hint: { en: Keep edits to post them together, es: Guarda las ediciones para publicarlas juntas, ca: Guarda les edicions per publicar-les juntes, fr: Garde les modifications pour les publier ensemble }
 data.post: { en: Post, es: Publicar, ca: Publicar, fr: Publier }
+tree.accounts: { en: Users and privileges…, es: Usuarios y privilegios…, ca: Usuaris i privilegis…, fr: Utilisateurs et privilèges… }
+accounts.server: { en: All databases, es: Todas las bases de datos, ca: Totes les bases de dades, fr: Toutes les bases de données }
+accounts.role: { en: The role, es: El rol, ca: El rol, fr: Le rôle }
+accounts.where: { en: Where, es: Dónde, ca: On, fr: Où }
+accounts.save: { en: Save privileges, es: Guardar privilegios, ca: Desar privilegis, fr: Enregistrer les privilèges }
+accounts.name: { en: User name, es: Nombre de usuario, ca: Nom d'usuari, fr: Nom d'utilisateur }
+accounts.host: { en: Host, es: Host, ca: Host, fr: Hôte }
+accounts.password: { en: Password, es: Contraseña, ca: Contrasenya, fr: Mot de passe }
+accounts.new_password: { en: New password, es: Nueva contraseña, ca: Nova contrasenya, fr: Nouveau mot de passe }
+accounts.set_password: { en: Change password, es: Cambiar contraseña, ca: Canviar contrasenya, fr: Changer le mot de passe }
+accounts.delete: { en: Delete, es: Eliminar, ca: Eliminar, fr: Supprimer }
+accounts.create: { en: Create user, es: Crear usuario, ca: Crear usuari, fr: Créer l'utilisateur }
