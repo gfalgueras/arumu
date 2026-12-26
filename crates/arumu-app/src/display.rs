@@ -2,6 +2,7 @@
 //! grid and editor reads.
 
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use arumu_core::storage::Settings;
 
@@ -31,7 +32,7 @@ pub struct Display {
 // The window lives on one thread, and so does what it shows; a thread of its own for each test
 // keeps them from changing each other's grids.
 thread_local! {
-    static CURRENT: RefCell<Display> = RefCell::new(Display::default());
+    static CURRENT: RefCell<Rc<Display>> = RefCell::new(Rc::new(Display::default()));
 }
 
 pub const NULL_COLORS: [&str; 5] = ["", "red", "orange", "green", "blue"];
@@ -56,10 +57,11 @@ pub fn set(settings: &Settings) {
         no_wrap: settings.no_wrap,
         show_whitespace: settings.show_whitespace,
     };
-    CURRENT.with(|current| *current.borrow_mut() = display);
+    CURRENT.with(|current| *current.borrow_mut() = Rc::new(display));
 }
 
-pub fn current() -> Display {
+/// Shared, so that a cell can ask for it without copying the strings in it.
+pub fn current() -> Rc<Display> {
     CURRENT.with(|current| current.borrow().clone())
 }
 

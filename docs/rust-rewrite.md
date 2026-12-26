@@ -132,6 +132,8 @@ Release build on the development machine, MariaDB on the same host:
 
 Query times are from the driver, not including drawing; only visible cells are formatted. Rerun them with `scripts/dev test --release -p arumu-core --test bench -- --ignored --nocapture` and look for `bench:` in `.dev/last.log`. Not compared with the Electron build (Node is not installed here), and scrolling is not measured.
 
+Drawing: `scripts/dev run` is a debug build, and GPUI at `opt-level` 0 is about six times slower than at 2 (a page of 500 rows by 14 columns: 94 ms a frame, against 15 ms with the dependencies optimized and 9 ms with this crate at `opt-level` 1 as well). The `dev` profile in `Cargo.toml` therefore optimizes both (the first build after changing it takes a few minutes; later ones are as quick as before). `a_page_of_rows_is_drawn_quickly` in `crates/arumu-app/src/tests.rs` prints `FRAME` with the time of a frame and fails above 100 ms. Per cell, the right-click menu is the dearest part (a trigger each, about a fifth of the frame), but the table only offers a menu per row, and the cell menu needs submenus, so it stays on the cell.
+
 Still open: results are read whole before they are shown, rather than streamed.
 
 Day-to-day commands: `scripts/dev` (run it without arguments for help).

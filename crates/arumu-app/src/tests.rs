@@ -3164,3 +3164,61 @@ fn the_theme_follows_the_electron_palette(cx: &mut TestAppContext) {
         assert!(same(cx.theme().border, 0xe2e8f0), "slate-200");
     });
 }
+
+struct GridProbe(Entity<TableState<crate::grid::Grid>>);
+
+impl Render for GridProbe {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::ui::striped_table(&self.0, window, cx)
+    }
+}
+
+/// A page of rows is drawn quickly: what each cell costs is paid every frame.
+#[gpui::test]
+fn a_page_of_rows_is_drawn_quickly(cx: &mut TestAppContext) {
+    use arumu_core::Rows;
+    cx.update(gpui_component::init);
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        let grid = cx.new(|cx| {
+            TableState::new(crate::grid::Grid::default(), window, cx).cell_selectable(true)
+        });
+        GridProbe(grid)
+    });
+    let grid = cx.read(|cx| view.read(cx).0.clone());
+    let columns: Vec<String> = (0..14).map(|c| format!("column_{c}")).collect();
+    let rows = (0..500)
+        .map(|r| {
+            (0..14)
+                .map(|c| match c % 4 {
+                    0 => Value::text((r * 1000 + c).to_string()),
+                    1 => Value::text(format!("some text of the row {r}, column {c}")),
+                    2 => Value::Null,
+                    _ => Value::text("2024-03-09 13:45:00"),
+                })
+                .collect()
+        })
+        .collect();
+    cx.update(|_, cx| {
+        grid.update(cx, |grid, cx| {
+            grid.delegate_mut().set(
+                Rows {
+                    columns,
+                    rows,
+                    truncated: false,
+                },
+                &[],
+            );
+            grid.refresh(cx);
+        })
+    });
+    cx.run_until_parked();
+    let frames = 60;
+    let started = std::time::Instant::now();
+    for _ in 0..frames {
+        cx.update(|_, cx| grid.update(cx, |_, cx| cx.notify()));
+        cx.run_until_parked();
+    }
+    let each = started.elapsed() / frames;
+    eprintln!("FRAME {each:?}");
+    assert!(each.as_millis() < 100, "a frame takes {each:?}");
+}

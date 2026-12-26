@@ -14,9 +14,11 @@ arumu-core = { path = "crates/arumu-core" }
 # Smaller and much faster to link; backtraces keep file and line.
 [profile.dev]
 debug = "line-tables-only"
+opt-level = 1
 
 [profile.dev.package."*"]
 debug = false
+opt-level = 2
 
 [profile.release]
 lto = "thin"

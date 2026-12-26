@@ -194,9 +194,16 @@ impl StructureView {
         let new = origin.is_none();
         let modified = origin.is_some_and(|o| o != column) || self.moved(column);
         let selected = self.selected == Some(index);
-        let theme = cx.theme().clone();
-        let (muted, link) = (theme.muted_foreground, theme.link);
-        let mono = theme.mono_font_family.clone();
+        // Only the colours, which are copied; the theme as a whole is not.
+        let theme = cx.theme();
+        let (muted, link, mono) = (
+            theme.muted_foreground,
+            theme.link,
+            theme.mono_font_family.clone(),
+        );
+        let (foreground, border, subtle, primary) =
+            (theme.foreground, theme.border, theme.muted, theme.primary);
+        let hover = theme.list_hover.opacity(0.4);
 
         // The parts of the type, and the same for what the database has.
         let parts = column_type::split(&column.column_type);
@@ -234,7 +241,7 @@ impl StructureView {
             .w_full()
             .items_center()
             .cursor_pointer()
-            .hover(|style| style.bg(theme.list_hover.opacity(0.4)))
+            .hover(|style| style.bg(hover))
             .child(Self::line(
                 vec![
                     cell(
@@ -242,7 +249,7 @@ impl StructureView {
                         h_flex()
                             .gap_2()
                             .font_weight(FontWeight::MEDIUM)
-                            .text_color(tint(name_changed, theme.foreground))
+                            .text_color(tint(name_changed, foreground))
                             .children(key_icon)
                             .child(SharedString::from(column.name.clone())),
                     ),
@@ -284,8 +291,8 @@ impl StructureView {
                                 .py_0p5()
                                 .rounded(px(4.))
                                 .border_1()
-                                .border_color(theme.border)
-                                .bg(theme.muted)
+                                .border_color(border)
+                                .bg(subtle)
                                 .font_family(mono.clone())
                                 .text_xs()
                                 .child(key)
@@ -395,9 +402,9 @@ impl StructureView {
         }
         if selected {
             row = row
-                .bg(theme.primary.opacity(0.1))
+                .bg(primary.opacity(0.1))
                 .border_1()
-                .border_color(theme.primary.opacity(0.3));
+                .border_color(primary.opacity(0.3));
         }
         row
     }
