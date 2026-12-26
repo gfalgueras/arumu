@@ -49,6 +49,16 @@ pub struct ConnectionConfig {
     pub ssl_ca: String,
     /// Compress what is sent (MySQL).
     pub compress: bool,
+    /// The SSH server to go through, when there is one; the rest says how to log in.
+    pub ssh_host: String,
+    pub ssh_port: u16,
+    pub ssh_user: String,
+    /// A private key file; empty to use the agent and the usual keys.
+    pub ssh_key: String,
+    /// The file of the SSH servers known; empty for the user's own.
+    pub ssh_known_hosts: String,
+    /// Keeps the tunnel open for as long as the connection is.
+    pub tunnel: Option<std::sync::Arc<crate::tunnel::SshTunnel>>,
 }
 
 /// One cell. Text is whatever the server sends over the text protocol, so dates

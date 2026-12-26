@@ -16,7 +16,14 @@ pub type Connection = Arc<dyn Driver>;
 
 /// Connects with the engine a saved connection names: `mysql`, `mariadb`,
 /// `postgres` or `sqlite`.
-pub async fn connect(engine: &str, config: ConnectionConfig) -> Result<Connection> {
+pub async fn connect(engine: &str, mut config: ConnectionConfig) -> Result<Connection> {
+    // Through an SSH server: the connection goes to a port of this machine that leads there.
+    if engine != "sqlite" && !config.ssh_host.trim().is_empty() {
+        let tunnel = crate::tunnel::SshTunnel::open(&config).await?;
+        config.host = "127.0.0.1".into();
+        config.port = tunnel.port;
+        config.tunnel = Some(std::sync::Arc::new(tunnel));
+    }
     Ok(match engine {
         "mysql" | "mariadb" => Arc::new(MySqlDriver::connect(config).await?),
         "postgres" | "postgresql" => Arc::new(PostgresDriver::connect(config).await?),

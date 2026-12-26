@@ -297,3 +297,7 @@ conn.ssl_encrypted: { en: Encrypted, es: Cifrado, ca: Xifrat, fr: Chiffré }
 conn.ssl_verified: { en: Encrypted and verified, es: Cifrado y verificado, ca: Xifrat i verificat, fr: Chiffré et vérifié }
 conn.ssl_ca: { en: "Certificate file to trust (PEM, optional)", es: "Archivo de certificado de confianza (PEM, opcional)", ca: "Fitxer de certificat de confiança (PEM, opcional)", fr: "Fichier de certificat de confiance (PEM, facultatif)" }
 conn.compress: { en: Compress the traffic, es: Comprimir el tráfico, ca: Comprimeix el trànsit, fr: Compresser le trafic }
+conn.ssh_host: { en: "SSH server (empty: no tunnel)", es: "Servidor SSH (vacío: sin túnel)", ca: "Servidor SSH (buit: sense túnel)", fr: "Serveur SSH (vide : sans tunnel)" }
+conn.ssh_port: { en: SSH port, es: Puerto SSH, ca: Port SSH, fr: Port SSH }
+conn.ssh_user: { en: SSH user, es: Usuario SSH, ca: Usuari SSH, fr: Utilisateur SSH }
+conn.ssh_key: { en: Private key file (or the agent), es: Archivo de clave privada (o el agente), ca: Fitxer de clau privada (o l’agent), fr: Fichier de clé privée (ou l’agent) }

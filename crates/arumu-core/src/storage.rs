@@ -223,6 +223,16 @@ pub struct SavedConfig {
     /// Seconds a statement may take.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub query_timeout: Option<u64>,
+    /// The SSH server to go through.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_host: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_port: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_user: Option<String>,
+    /// A private key file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssh_key: Option<String>,
     /// `off`, `encrypted` or `verified`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ssl: Option<String>,
@@ -332,6 +342,12 @@ impl SavedConnection {
             ssl: crate::SslMode::from_word(self.config.ssl.as_deref().unwrap_or_default()),
             ssl_ca: self.config.ssl_ca.clone().unwrap_or_default(),
             compress: self.config.compress.unwrap_or(false),
+            ssh_host: self.config.ssh_host.clone().unwrap_or_default(),
+            ssh_port: self.config.ssh_port.unwrap_or(22),
+            ssh_user: self.config.ssh_user.clone().unwrap_or_default(),
+            ssh_key: self.config.ssh_key.clone().unwrap_or_default(),
+            ssh_known_hosts: String::new(),
+            tunnel: None,
             // The Electron app fell back to the host field.
             file_path: self
                 .config

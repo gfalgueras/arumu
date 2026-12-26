@@ -892,3 +892,62 @@ async fn mysql_compressed() {
         .unwrap();
     assert_eq!(first_cell(&plain, on).await.unwrap(), "OFF");
 }
+
+/// Reaching a server by way of an SSH server, which here is the machine itself.
+async fn through_ssh(engine: &str, variable: &str) {
+    let (Some(config), Ok(ssh)) = (config_of(variable), std::env::var("ARUMU_TEST_SSH")) else {
+        eprintln!("skipped: {variable} or ARUMU_TEST_SSH is not set");
+        return;
+    };
+    let [host, port, user, key]: [&str; 4] =
+        ssh.splitn(4, ':').collect::<Vec<_>>().try_into().unwrap();
+    let known = std::env::temp_dir().join(format!("arumu-known-{}-{engine}", std::process::id()));
+    let _ = std::fs::remove_file(&known);
+    let through = ConnectionConfig {
+        ssh_host: host.into(),
+        ssh_port: port.parse().unwrap(),
+        ssh_user: user.into(),
+        ssh_key: key.into(),
+        ssh_known_hosts: known.to_string_lossy().into_owned(),
+        connect_timeout: 5,
+        ..config.clone()
+    };
+    let driver = connect(engine, through.clone()).await.unwrap();
+    assert_eq!(first_cell(&driver, "SELECT 1 + 1").await.unwrap(), "2");
+    assert!(!driver.databases().await.unwrap().is_empty());
+    // The host key was learned the first time.
+    assert!(
+        std::fs::read_to_string(&known)
+            .unwrap()
+            .contains("ssh-ed25519")
+    );
+
+    // Another key than the one the server knows is refused, said in the error.
+    let wrong = ConnectionConfig {
+        ssh_key: format!("{key}.pub"),
+        ..through.clone()
+    };
+    let error = connect(engine, wrong)
+        .await
+        .err()
+        .expect("a refused key")
+        .to_string();
+    assert!(error.starts_with("connection failed: ssh:"), "{error}");
+    // So is a port where there is no SSH server.
+    let nowhere = ConnectionConfig {
+        ssh_port: 1,
+        ..through
+    };
+    assert!(connect(engine, nowhere).await.is_err());
+    let _ = std::fs::remove_file(&known);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_through_ssh() {
+    through_ssh("mysql", "ARUMU_TEST_MYSQL").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_through_ssh() {
+    through_ssh("postgres", "ARUMU_TEST_PG").await;
+}

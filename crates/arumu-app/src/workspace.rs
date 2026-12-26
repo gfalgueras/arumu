@@ -434,6 +434,7 @@ impl Workspace {
         let typed = self.typed_passwords.remove(&name);
         self.error = None;
         cx.notify();
+        let known_hosts = self.storage.dir().join("ssh_known_hosts");
 
         cx.spawn_in(window, async move |this, cx| {
             let file = connection.engine == "sqlite";
@@ -465,7 +466,9 @@ impl Workspace {
                 });
                 return;
             }
-            let config = connection.connection_config(password.unwrap_or_default());
+            let mut config = connection.connection_config(password.unwrap_or_default());
+            // The SSH servers this application has met, apart from the user's own.
+            config.ssh_known_hosts = known_hosts.to_string_lossy().into_owned();
             let engine = connection.engine.clone();
             let response = backend::run(async move {
                 let driver = arumu_core::connect(&engine, config).await?;

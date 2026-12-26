@@ -73,6 +73,10 @@ pub struct ConnectionForm {
     ssl: usize,
     ssl_ca: Entity<InputState>,
     compress: bool,
+    ssh_host: Entity<InputState>,
+    ssh_port: Entity<InputState>,
+    ssh_user: Entity<InputState>,
+    ssh_key: Entity<InputState>,
     pub message: Option<SharedString>,
 }
 
@@ -134,6 +138,13 @@ impl ConnectionForm {
         };
         let ssl_ca = input(config.ssl_ca.clone().unwrap_or_default(), cx);
         let compress = config.compress.unwrap_or(false);
+        let ssh_host = input(config.ssh_host.clone().unwrap_or_default(), cx);
+        let ssh_port = input(
+            config.ssh_port.map(|p| p.to_string()).unwrap_or_default(),
+            cx,
+        );
+        let ssh_user = input(config.ssh_user.clone().unwrap_or_default(), cx);
+        let ssh_key = input(config.ssh_key.clone().unwrap_or_default(), cx);
         let seconds = |value: Option<u64>| value.map(|s| s.to_string()).unwrap_or_default();
         let connect_timeout = input(seconds(config.connect_timeout), cx);
         let query_timeout = input(seconds(config.query_timeout), cx);
@@ -172,6 +183,10 @@ impl ConnectionForm {
             ssl,
             ssl_ca,
             compress,
+            ssh_host,
+            ssh_port,
+            ssh_user,
+            ssh_key,
             message,
         }
     }
@@ -330,6 +345,18 @@ impl ConnectionForm {
         };
         connection.config.connect_timeout = connect_timeout.filter(|_| !file);
         connection.config.query_timeout = query_timeout;
+        let ssh = !file && !text(&self.ssh_host).is_empty();
+        let ssh_port = text(&self.ssh_port);
+        if ssh && !ssh_port.is_empty() && ssh_port.parse::<u16>().ok().filter(|&p| p > 0).is_none()
+        {
+            self.message = Some(tr("conn.invalid"));
+            cx.notify();
+            return;
+        }
+        connection.config.ssh_host = ssh.then(|| text(&self.ssh_host));
+        connection.config.ssh_port = ssh.then(|| ssh_port.parse().ok()).flatten();
+        connection.config.ssh_user = filled(text(&self.ssh_user)).filter(|_| ssh);
+        connection.config.ssh_key = filled(text(&self.ssh_key)).filter(|_| ssh);
         connection.config.ssl = (!file && self.ssl > 0).then(|| {
             [SslMode::Off, SslMode::Encrypted, SslMode::Verified][self.ssl.min(2)]
                 .word()
@@ -422,6 +449,18 @@ impl Render for ConnectionForm {
                         })),
                 )
                 .child(field("conn.database", &self.database))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(field("conn.ssh_host", &self.ssh_host).flex_1())
+                        .child(field("conn.ssh_port", &self.ssh_port).w_24()),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(field("conn.ssh_user", &self.ssh_user).flex_1())
+                        .child(field("conn.ssh_key", &self.ssh_key).flex_1()),
+                )
                 .child(
                     v_flex()
                         .gap_1()

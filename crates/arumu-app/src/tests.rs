@@ -2189,6 +2189,44 @@ fn a_connection_can_be_encrypted_and_compressed(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_connection_can_go_through_an_ssh_server(cx: &mut TestAppContext) {
+    let Ok(ssh) = std::env::var("ARUMU_TEST_SSH") else {
+        eprintln!("skipped: ARUMU_TEST_SSH is not set");
+        return;
+    };
+    let [host, port, user, key]: [&str; 4] =
+        ssh.splitn(4, ':').collect::<Vec<_>>().try_into().unwrap();
+    let Some(app) = start(cx, "arumu_ui_ssh") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let name = app.name.clone();
+
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, cx| {
+            this.disconnect(&name, cx);
+            for saved in this.saved.iter_mut().filter(|c| c.name == name) {
+                saved.config.ssh_host = Some(host.into());
+                saved.config.ssh_port = port.parse().ok();
+                saved.config.ssh_user = Some(user.into());
+                saved.config.ssh_key = Some(key.into());
+            }
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.connect(name.clone(), true, window, cx))
+    });
+    wait(cx, "the connection through ssh", |cx| {
+        cx.read(|cx| workspace.read(cx).sessions.contains_key(&name))
+    });
+    // The servers met are kept in the folder of the application, not in the user's own file.
+    assert!(app.dir.join("ssh_known_hosts").exists());
+    let driver = cx.read(|cx| workspace.read(cx).sessions[&name].driver.clone());
+    assert_eq!(count_rows(cx, &driver, "arumu_ui_ssh.people"), 3);
+    app.finish();
+}
+
+#[gpui::test]
 fn stripes_fill_a_new_table(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
     let (view, cx) = cx.add_window_view(|window, cx| {

@@ -5,6 +5,7 @@
   test [filter]              tests, with a throwaway MariaDB
   db start|stop|seed|sql Q   that MariaDB
   pg start|stop|seed|sql Q   a throwaway PostgreSQL (fetched by setup)
+  ssh start|stop             a throwaway sshd, for tunnel tests
   run [-t SECS] [--real]     the app, with sample connections unless --real
   package [rpm|deb]          release build and package, into .dev/dist
   api CRATE [REGEX]          search a dependency (no REGEX: list files)
@@ -14,7 +15,7 @@
   crate NAME...              latest versions on crates.io
   doctor | setup             check / install what is needed
 """
-import json, os, re, shutil, sqlite3, subprocess, sys, time, urllib.request
+import getpass, json, os, re, shutil, sqlite3, subprocess, sys, time, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -25,6 +26,8 @@ PORT = os.environ.get("ARUMU_DB_PORT", "33917")
 PG = DEV / "postgres"
 PG_PORT = os.environ.get("ARUMU_PG_PORT", "54917")
 TLS = DEV / "tls"
+SSH = DEV / "ssh"
+SSH_PORT = os.environ.get("ARUMU_SSH_PORT", "22917")
 LANGS = ("en", "es", "ca", "fr")
 ALIASES = {"gpui": "gpui-pre", "gpui-platform": "gpui-pre-platform"}
 DEV_LIBS = ("xkbcommon", "xkbcommon-x11", "xcb", "fontconfig")
@@ -126,6 +129,8 @@ def test(args):
     if pg_path("pg_ctl") and pg_start() == 0:
         env.setdefault("ARUMU_TEST_PG", f"127.0.0.1:{PG_PORT}:arumu:arumu")
         env.setdefault("ARUMU_TEST_PG_SOCKET", f"{PG}:{PG_PORT}:arumu:arumu")
+    if ssh_start() == 0:
+        env.setdefault("ARUMU_TEST_SSH", f"127.0.0.1:{SSH_PORT}:{getpass.getuser()}:{SSH}/client")
     ok, problems, out = cargo(["test", "--no-fail-fast", *args], env)
     totals = [sum(map(int, n)) for n in zip(*re.findall(
         r"test result: \w+\. (\d+) passed; (\d+) failed", "\n".join(out)))] or [0, 0]
@@ -226,6 +231,48 @@ def db(args):
             print(f"… {len(lines) - 40} more lines")
         return done.returncode
     print(f"db: up on 127.0.0.1:{PORT} user arumu / arumu")
+    return 0
+
+
+def ssh_up():
+    pid = SSH / "pid"
+    return pid.exists() and Path(f"/proc/{pid.read_text().strip()}").exists()
+
+
+def ssh_start():
+    """An sshd of this user that lets in the key in .dev/ssh, for the tunnel tests."""
+    if not shutil.which("sshd") and not Path("/usr/sbin/sshd").exists():
+        print("ssh: sshd is not installed")
+        return 1
+    if ssh_up():
+        return 0
+    SSH.mkdir(parents=True, exist_ok=True)
+    for name in ("host", "client"):
+        if not (SSH / name).exists():
+            subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(SSH / name)])
+    shutil.copy(SSH / "client.pub", SSH / "authorized_keys")
+    (SSH / "sshd_config").write_text(
+        f"Port {SSH_PORT}\nListenAddress 127.0.0.1\nHostKey {SSH}/host\nPidFile {SSH}/pid\n"
+        f"AuthorizedKeysFile {SSH}/authorized_keys\nPasswordAuthentication no\n"
+        "KbdInteractiveAuthentication no\nUsePAM no\nAllowTcpForwarding yes\nStrictModes no\n"
+        "LogLevel ERROR\n")
+    sshd = shutil.which("sshd") or "/usr/sbin/sshd"
+    done = admin(sshd, "-f", str(SSH / "sshd_config"), "-E", str(SSH / "log"))
+    if done.returncode:
+        print(done.stderr[-400:])
+    return done.returncode
+
+
+def ssh(args):
+    action = args[0] if args else "start"
+    if action == "stop":
+        if ssh_up():
+            os.kill(int((SSH / "pid").read_text()), 15)
+        print("ssh: stopped")
+        return 0
+    if ssh_start():
+        return 1
+    print(f"ssh: up on 127.0.0.1:{SSH_PORT}, key {SSH}/client")
     return 0
 
 
@@ -589,7 +636,7 @@ def setup(_):
 
 
 if __name__ == "__main__":
-    commands = {f.__name__: f for f in (check, test, db, pg, run, package, api, outline, crate, doctor, setup)}
+    commands = {f.__name__: f for f in (check, test, db, pg, ssh, run, package, api, outline, crate, doctor, setup)}
     name, *arguments = sys.argv[1:] or ["help"]
     if name not in commands:
         sys.exit(__doc__.strip())
