@@ -664,6 +664,21 @@ impl Admin for SqliteDriver {
         Self::unsupported()
     }
 
+    async fn table_details(&self, _database: &str) -> Result<Rows> {
+        self.with(|conn| {
+            let sql = "SELECT name AS Name, \
+                       CASE type WHEN 'view' THEN 'VIEW' ELSE 'BASE TABLE' END AS Kind \
+                       FROM sqlite_master WHERE type IN ('table', 'view') \
+                       AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name";
+            Ok(Rows {
+                columns: vec!["Name".into(), "Kind".into()],
+                rows: rows(conn, sql, &[])?,
+                truncated: false,
+            })
+        })
+        .await
+    }
+
     async fn server_info(&self) -> Result<Vec<(String, String)>> {
         self.with(|conn| {
             let sql = "SELECT sqlite_version() AS Version, \

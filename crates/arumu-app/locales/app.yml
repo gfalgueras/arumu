@@ -316,3 +316,4 @@ tree.new_function: { en: New function…, es: Nueva función…, ca: Nova funci�
 tree.new_trigger: { en: New trigger…, es: Nuevo trigger…, ca: Nou trigger…, fr: Nouveau trigger… }
 tree.new_event: { en: New event…, es: Nuevo evento…, ca: Nou esdeveniment…, fr: Nouvel événement… }
 tree.insert_name: { en: Insert the name in the query, es: Insertar el nombre en la consulta, ca: Insereix el nom a la consulta, fr: Insérer le nom dans la requête }
+tree.table_details: { en: Table details…, es: Detalles de las tablas…, ca: Detalls de les taules…, fr: Détails des tables… }

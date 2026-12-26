@@ -476,6 +476,17 @@ impl Admin for MySqlDriver {
         Ok(shares(counts))
     }
 
+    async fn table_details(&self, database: &str) -> Result<Rows> {
+        let sql = format!(
+            "SELECT TABLE_NAME AS Name, TABLE_TYPE AS Kind, TABLE_ROWS AS `Rows`, \
+             DATA_LENGTH + INDEX_LENGTH AS Size, ENGINE AS Engine, CREATE_TIME AS Created, \
+             UPDATE_TIME AS Updated, TABLE_COMMENT AS Comment \
+             FROM information_schema.TABLES WHERE TABLE_SCHEMA = {} ORDER BY TABLE_NAME",
+            self.escape_literal(database)
+        );
+        self.text_rows(&sql).await
+    }
+
     async fn server_info(&self) -> Result<Vec<(String, String)>> {
         let sql = "SELECT VERSION() AS Version, @@version_comment AS Distribution, \
                    CURRENT_USER() AS `User`, @@hostname AS Host, @@port AS Port, \

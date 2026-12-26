@@ -964,6 +964,22 @@ impl Admin for PostgresDriver {
         Ok(shares(counts))
     }
 
+    async fn table_details(&self, database: &str) -> Result<Rows> {
+        let schema = self.escape_literal(SCHEMA);
+        let sql = format!(
+            "SELECT c.relname::text AS \"Name\", \
+             CASE c.relkind WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW' \
+             ELSE 'BASE TABLE' END AS \"Kind\", \
+             greatest(c.reltuples, 0)::bigint::text AS \"Rows\", \
+             pg_total_relation_size(c.oid)::text AS \"Size\", \
+             coalesce(obj_description(c.oid, 'pg_class'), '') AS \"Comment\" \
+             FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace \
+             WHERE n.nspname = {schema} AND c.relkind IN ('r', 'p', 'v', 'm') \
+             ORDER BY c.relname"
+        );
+        self.logged(Some(database), &sql).await
+    }
+
     async fn server_info(&self) -> Result<Vec<(String, String)>> {
         let sql = "SELECT version() AS \"Version\", current_user::text AS \"User\", \
                    current_database()::text AS \"Database\", \

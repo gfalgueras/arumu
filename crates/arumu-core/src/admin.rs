@@ -283,6 +283,9 @@ pub trait Admin: Dialect + Send + Sync {
     async fn cancel(&self, handle: &CancelHandle) -> Result<()>;
     async fn processes(&self) -> Result<Rows>;
     async fn kill_process(&self, id: u64) -> Result<()>;
+    /// What each table and view of a database is: name, kind, rows, size, engine, dates and
+    /// comment, as far as the engine tells.
+    async fn table_details(&self, database: &str) -> Result<Rows>;
     /// What the server says about itself: version, user, port and the like, as name and value.
     async fn server_info(&self) -> Result<Vec<(String, String)>>;
     /// How often each kind of command ran since the server started, as name and "count · share".

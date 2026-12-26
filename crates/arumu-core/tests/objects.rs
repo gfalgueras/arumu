@@ -188,6 +188,20 @@ async fn tables(driver: &Connection, db: &str) {
     .await
     .unwrap();
 
+    // Each table says what it is: its name and kind at least, and more where the engine knows.
+    let details = driver.table_details(db).await.unwrap();
+    let column = |name: &str| details.columns.iter().position(|c| c == name);
+    let (name, kind) = (column("Name").unwrap(), column("Kind").unwrap());
+    let pets = details
+        .rows
+        .iter()
+        .find(|row| matches!(&row[name], Value::Text(t) if &**t == "pets"))
+        .unwrap_or_else(|| panic!("{details:?}"));
+    assert!(
+        matches!(&pets[kind], Value::Text(t) if t.contains("TABLE")),
+        "{pets:?}"
+    );
+
     // The statements to start from are valid on the engine, and change nothing as they stand.
     let columns = driver.columns(db, "pets").await.unwrap();
     for template in sql::objects::Template::ALL {

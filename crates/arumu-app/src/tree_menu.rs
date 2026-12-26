@@ -34,6 +34,8 @@ pub(crate) enum TreeAction {
     OpenData,
     OpenStructure,
     CopyName,
+    /// Lists the tables and views of a database with their rows, size, engine and dates.
+    TableDetails,
     /// Writes the name, quoted, in the query being written.
     InsertName,
     CopyCreate,
@@ -87,6 +89,7 @@ impl TreeAction {
             TreeAction::OpenData => "tree.open_data",
             TreeAction::OpenStructure => "tree.open_structure",
             TreeAction::CopyName => "tree.copy_name",
+            TreeAction::TableDetails => "tree.table_details",
             TreeAction::InsertName => "tree.insert_name",
             TreeAction::CopyCreate => "tree.copy_create",
             TreeAction::CreateDatabase => "tree.create_database",
@@ -169,7 +172,13 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             vec![ExportConnections, ImportConnections],
         ],
         Node::Database { .. } => vec![
-            vec![CreateTable, RunFile, ExportDatabase, Maintenance],
+            vec![
+                CreateTable,
+                RunFile,
+                ExportDatabase,
+                Maintenance,
+                TableDetails,
+            ],
             // What the engine can hold: databases that can be altered are MySQL's, those that
             // can only be managed PostgreSQL's, the rest SQLite's.
             [
@@ -289,6 +298,12 @@ impl Workspace {
                     Err(error) => notify_error(window, cx, error),
                 }
             }
+            (
+                TreeAction::TableDetails,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.open_details(connection, name, window, cx),
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
                 self.open_server_info(name, window, cx)
             }
@@ -595,6 +610,29 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_facts(connection, true, window, cx)
+    }
+
+    /// Reads what each table of a database is, to list it in a dialog.
+    fn open_details(
+        &mut self,
+        connection: &str,
+        database: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let (driver, name) = (session.driver.clone(), database.to_owned());
+        let title = SharedString::from(database.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let rows = backend::run(async move { driver.table_details(&name).await }).await;
+            let _ = this.update_in(cx, |_, window, cx| match rows {
+                Ok(rows) => show_details(window, cx, title, rows),
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     fn open_facts(
@@ -1313,6 +1351,49 @@ impl Workspace {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         window.push_notification(Notification::info(tr("tree.copied")), cx);
     }
+}
+
+/// The sizes of a table list are written as people read them.
+pub(crate) fn readable_details(mut rows: arumu_core::Rows) -> arumu_core::Rows {
+    use arumu_core::Value;
+    if let Some(size) = rows.columns.iter().position(|c| c == "Size") {
+        for row in &mut rows.rows {
+            if let Some(Value::Text(text)) = row.get(size)
+                && let Ok(bytes) = text.parse::<u64>()
+            {
+                row[size] = Value::text(crate::sidebar::readable_size(bytes));
+            }
+        }
+    }
+    rows
+}
+
+/// A dialog with a table of what each table and view of a database is.
+fn show_details(
+    window: &mut Window,
+    cx: &mut gpui::App,
+    title: SharedString,
+    rows: arumu_core::Rows,
+) {
+    let grid = cx.new(|cx| {
+        gpui_component::table::TableState::new(crate::grid::Grid::default(), window, cx)
+            .cell_selectable(true)
+    });
+    let count = rows.rows.len();
+    grid.update(cx, |grid, cx| {
+        grid.delegate_mut().set(readable_details(rows), &[]);
+        grid.refresh(cx);
+    });
+    window.open_dialog(cx, move |dialog, window, cx| {
+        dialog
+            .title(format!("{title}  ({count})"))
+            .w(px(860.))
+            .child(
+                div()
+                    .h(px(420.))
+                    .child(crate::ui::striped_table(&grid, window, cx)),
+            )
+    });
 }
 
 /// A dialog with a name and a value on each line.

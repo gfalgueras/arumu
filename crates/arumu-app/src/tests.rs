@@ -1357,6 +1357,22 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         })
     });
 
+    // The details of the tables open in a dialog.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            let database = Node::Database {
+                connection: "local".into(),
+                name: "main".into(),
+                expanded: true,
+            };
+            this.tree_action(&database, TreeAction::TableDetails, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    wait(cx, "the table details", |cx| {
+        cx.update(|window, cx| window.has_active_dialog(cx))
+    });
+    cx.update(|window, cx| window.close_dialog(cx));
     // The tree menu writes the name of the table, quoted, in the query tab.
     let line = Node::Table {
         connection: "local".into(),
