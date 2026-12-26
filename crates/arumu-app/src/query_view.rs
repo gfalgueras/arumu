@@ -32,7 +32,8 @@ use crate::completion::{Schema, SqlCompletions};
 use crate::grid::Grid;
 use crate::ui::{notify_error, striped_table};
 use crate::{
-    FormatSql, RunAll, RunStatement, ToggleComment, ZoomIn, ZoomOut, ZoomReset, backend, tr,
+    DuplicateLine, FormatSql, MoveLineDown, MoveLineUp, RunAll, RunStatement, SelectNextOccurrence,
+    ToggleComment, ZoomIn, ZoomOut, ZoomReset, backend, tr,
 };
 
 /// Where queries run; follows the sidebar selection and is shared by all tabs.
@@ -324,6 +325,47 @@ impl QueryView {
         cx.notify();
     }
 
+    /// Applies a change of the editor text that `edit` describes.
+    fn apply(
+        &mut self,
+        edit: arumu_core::sql::edit::Edit,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.editor.update(cx, |editor, cx| {
+            editor.set_selected_range(edit.range, cx);
+            editor.replace(edit.replacement, window, cx);
+            editor.set_selected_range(edit.selection, cx);
+        });
+    }
+
+    fn text_and_selection(&self, cx: &Context<Self>) -> (String, std::ops::Range<usize>) {
+        let editor = self.editor.read(cx);
+        (editor.value().to_string(), editor.selected_range())
+    }
+
+    pub(crate) fn duplicate_line(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, selection) = self.text_and_selection(cx);
+        let edit = arumu_core::sql::edit::duplicate_lines(&text, selection);
+        self.apply(edit, window, cx);
+    }
+
+    pub(crate) fn move_line(&mut self, up: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let (text, selection) = self.text_and_selection(cx);
+        if let Some(edit) = arumu_core::sql::edit::move_lines(&text, selection, up) {
+            self.apply(edit, window, cx);
+        }
+    }
+
+    /// Selects the word at the cursor, and then the next place that text is found.
+    pub(crate) fn select_next_occurrence(&mut self, cx: &mut Context<Self>) {
+        let (text, selection) = self.text_and_selection(cx);
+        if let Some(found) = arumu_core::sql::edit::next_occurrence(&text, selection) {
+            self.editor
+                .update(cx, |editor, cx| editor.set_selected_range(found, cx));
+        }
+    }
+
     /// Makes the text bigger or smaller by `steps`, or the usual size for none.
     pub(crate) fn zoom_by(&mut self, steps: Option<i32>, cx: &mut Context<Self>) {
         self.zoom = steps.map_or(0, |s| (self.zoom + s).clamp(-4, 16));
@@ -608,6 +650,20 @@ impl Render for QueryView {
             .size_full()
             .key_context("QueryView")
             .on_action(cx.listener(|this, _: &FormatSql, window, cx| this.format(window, cx)))
+            .on_action(
+                cx.listener(|this, _: &DuplicateLine, window, cx| this.duplicate_line(window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveLineUp, window, cx| this.move_line(true, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &MoveLineDown, window, cx| this.move_line(false, window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &SelectNextOccurrence, _, cx| {
+                    this.select_next_occurrence(cx)
+                }),
+            )
             .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_by(Some(1), cx)))
             .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_by(Some(-1), cx)))
             .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom_by(None, cx)))

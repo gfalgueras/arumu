@@ -67,7 +67,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] D9. Query helpers: generate SELECT, INSERT, UPDATE, DELETE for the table in the tree (CREATE is "Copy CREATE")
 - [x] D10. Run with "continue after errors" (Electron parity), per tab
 - [x] D11. Word wrap and show whitespace toggles; zoom with Ctrl+= / Ctrl+- / Ctrl+0 (per tab)
-- [ ] D12. Duplicate line, move line, select word occurrences
+- [x] D12. Duplicate line (Ctrl+Shift+D), move line (Alt+Up/Down), select the next occurrence (Ctrl+D)
 - [x] D13. Reopen a closed tab (Ctrl+Shift+T; the last ten that had text)
 - [ ] D13b. Pin a tab
 

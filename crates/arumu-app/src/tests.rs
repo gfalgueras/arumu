@@ -615,6 +615,31 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         })
     });
 
+    // Lines can be duplicated and moved, and a word selected again where it occurs.
+    cx.update(|window, cx| {
+        let editor = query.read(cx).editor.clone();
+        editor.update(cx, |e, cx| {
+            e.set_value("SELECT id\nFROM t\nWHERE id = 1", window, cx);
+            e.set_selected_range(4..4, cx);
+            e.focus(window, cx);
+        })
+    });
+    let text = |cx: &mut VisualTestContext| {
+        cx.read(|cx| query.read(cx).editor.read(cx).value().to_string())
+    };
+    cx.simulate_keystrokes("ctrl-shift-d");
+    assert_eq!(text(cx), "SELECT id\nSELECT id\nFROM t\nWHERE id = 1");
+    cx.simulate_keystrokes("alt-down");
+    assert_eq!(text(cx), "SELECT id\nFROM t\nSELECT id\nWHERE id = 1");
+    cx.simulate_keystrokes("alt-up alt-up");
+    assert_eq!(text(cx), "SELECT id\nSELECT id\nFROM t\nWHERE id = 1");
+    cx.update(|_, cx| {
+        let editor = query.read(cx).editor.clone();
+        editor.update(cx, |e, cx| e.set_selected_range(8..8, cx))
+    });
+    cx.simulate_keystrokes("ctrl-d ctrl-d");
+    cx.read(|cx| assert_eq!(query.read(cx).editor.read(cx).selected_range(), 17..19));
+
     // The editor can wrap lines, show whitespace and zoom, with the keyboard for the zoom.
     cx.update(|window, cx| {
         query.update(cx, |this, cx| {

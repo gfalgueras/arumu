@@ -26,18 +26,88 @@ pub fn format(sql: &str, syntax: Syntax) -> String {
     sqlformat::format(sql, &sqlformat::QueryParams::None, &options)
 }
 
-/// Comments out the lines the selection touches with `-- `, or takes the comment off when every
-/// one of them has it. A line the selection only reaches the start of does not count. `None`
-/// when there is nothing to comment (blank lines only).
-pub fn toggle_comment(text: &str, selection: Range<usize>) -> Option<Edit> {
+/// The start of the first line and the end of the last that `selection` touches. A selection
+/// that ends where a line begins stops short of that line.
+fn line_span(text: &str, selection: Range<usize>) -> (usize, usize) {
     let start = selection.start.min(text.len());
     let mut end = selection.end.clamp(start, text.len());
-    // A selection that ends where a line begins stops short of that line.
     if end > start && text[..end].ends_with('\n') {
         end -= 1;
     }
     let from = text[..start].rfind('\n').map_or(0, |i| i + 1);
     let to = text[end..].find('\n').map_or(text.len(), |i| end + i);
+    (from, to)
+}
+
+/// Writes the lines the selection touches again right below them, and selects the copy.
+pub fn duplicate_lines(text: &str, selection: Range<usize>) -> Edit {
+    let (from, to) = line_span(text, selection);
+    let copy = format!("\n{}", &text[from..to]);
+    Edit {
+        range: to..to,
+        selection: to + 1..to + copy.len(),
+        replacement: copy,
+    }
+}
+
+/// Swaps the lines the selection touches with the line above or below, and keeps them selected.
+/// `None` where they are already at that end of the text.
+pub fn move_lines(text: &str, selection: Range<usize>, up: bool) -> Option<Edit> {
+    let (from, to) = line_span(text, selection);
+    let block = &text[from..to];
+    if up {
+        let before = text[..from].strip_suffix('\n')?;
+        let at = before.rfind('\n').map_or(0, |i| i + 1);
+        let other = &text[at..from - 1];
+        Some(Edit {
+            range: at..to,
+            replacement: format!("{block}\n{other}"),
+            selection: at..at + block.len(),
+        })
+    } else {
+        let after = text.get(to + 1..)?;
+        let end = after.find('\n').map_or(text.len(), |i| to + 1 + i);
+        let other = &text[to + 1..end];
+        let start = from + other.len() + 1;
+        Some(Edit {
+            range: from..end,
+            replacement: format!("{other}\n{block}"),
+            selection: start..start + block.len(),
+        })
+    }
+}
+
+/// The next place the selected text occurs, after the selection and from the top if there is none
+/// there. With nothing selected, the word at the cursor is selected first. `None` where there is
+/// no word, or the text is where it is only once and already selected.
+pub fn next_occurrence(text: &str, selection: Range<usize>) -> Option<Range<usize>> {
+    let is_word = |c: char| c.is_alphanumeric() || c == '_';
+    let (start, end) = (
+        selection.start.min(text.len()),
+        selection.end.min(text.len()),
+    );
+    if start == end {
+        let before = text[..start].rfind(|c: char| !is_word(c)).map_or(0, |i| {
+            i + text[i..].chars().next().map_or(1, char::len_utf8)
+        });
+        let after = text[start..]
+            .find(|c: char| !is_word(c))
+            .map_or(text.len(), |i| start + i);
+        return (before < after).then_some(before..after);
+    }
+    let needle = &text[start..end];
+    let found = text[end..]
+        .find(needle)
+        .map(|i| end + i)
+        .or_else(|| text[..start].find(needle))?;
+    Some(found..found + needle.len())
+}
+
+/// Comments out the lines the selection touches with `-- `, or takes the comment off when every
+/// one of them has it. A line the selection only reaches the start of does not count. `None`
+/// when there is nothing to comment (blank lines only).
+pub fn toggle_comment(text: &str, selection: Range<usize>) -> Option<Edit> {
+    let (from, to) = line_span(text, selection);
     let lines: Vec<&str> = text[from..to].split('\n').collect();
     let used = || lines.iter().filter(|l| !l.trim().is_empty());
     used().next()?;
@@ -175,5 +245,71 @@ mod tests {
         assert!(toggle_comment("  \n\n", 0..3).is_none());
         // Works past multi-byte text.
         assert_eq!(apply("é1\né2", 4..4), "é1\n-- é2");
+    }
+
+    fn done(text: &str, edit: &Edit) -> (String, String) {
+        let changed = format!(
+            "{}{}{}",
+            &text[..edit.range.start],
+            edit.replacement,
+            &text[edit.range.end..]
+        );
+        // What is selected is read from the text as it is after the edit.
+        let selected = changed[edit.selection.clone()].to_owned();
+        (changed, selected)
+    }
+
+    #[test]
+    fn duplicates_the_lines_touched() {
+        let text = "a\nbb\nc";
+        let edit = duplicate_lines(text, 3..3);
+        assert_eq!(
+            done(text, &edit),
+            ("a\nbb\nbb\nc".to_owned(), "bb".to_owned())
+        );
+        // Two lines, the selection ending in the second.
+        let edit = duplicate_lines(text, 0..4);
+        assert_eq!(
+            done(text, &edit),
+            ("a\nbb\na\nbb\nc".to_owned(), "a\nbb".to_owned())
+        );
+        // The last line has no newline to copy.
+        let edit = duplicate_lines(text, 6..6);
+        assert_eq!(
+            done(text, &edit),
+            ("a\nbb\nc\nc".to_owned(), "c".to_owned())
+        );
+    }
+
+    #[test]
+    fn moves_the_lines_touched() {
+        let text = "a\nbb\nc";
+        let edit = move_lines(text, 2..3, true).unwrap();
+        assert_eq!(done(text, &edit), ("bb\na\nc".to_owned(), "bb".to_owned()));
+        let edit = move_lines(text, 2..2, false).unwrap();
+        assert_eq!(done(text, &edit), ("a\nc\nbb".to_owned(), "bb".to_owned()));
+        // A block of two lines goes past one.
+        let edit = move_lines(text, 0..4, false).unwrap();
+        assert_eq!(
+            done(text, &edit),
+            ("c\na\nbb".to_owned(), "a\nbb".to_owned())
+        );
+        // Not past the ends.
+        assert!(move_lines(text, 0..0, true).is_none());
+        assert!(move_lines(text, 6..6, false).is_none());
+    }
+
+    #[test]
+    fn finds_the_next_occurrence_of_the_selection() {
+        let text = "id, name, id, ids";
+        // The word under the cursor first.
+        assert_eq!(next_occurrence(text, 1..1), Some(0..2));
+        assert_eq!(next_occurrence(text, 0..2), Some(10..12));
+        // After the last one, from the top again.
+        assert_eq!(next_occurrence(text, 14..16), Some(0..2));
+        // Only here: nothing else to select.
+        assert_eq!(next_occurrence("select name", 7..11), None);
+        // Between words there is nothing to take.
+        assert_eq!(next_occurrence("a  b", 2..2), None);
     }
 }
