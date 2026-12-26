@@ -1,6 +1,7 @@
 //! CSV import and CSV/SQL export.
 
 use std::io::Write;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{Dialect, Driver, Error, Result, TableQuery, Value};
 
@@ -82,6 +83,117 @@ pub async fn export<D: Driver + ?Sized>(
         query.offset += read;
         if read == 0 || query.offset >= page.total {
             out.flush()?;
+            return Ok(query.offset);
+        }
+    }
+}
+
+/// What a dump of a database holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DumpOptions {
+    /// The `CREATE` statement of each table.
+    pub structure: bool,
+    /// The rows, as `INSERT` statements.
+    pub data: bool,
+    /// `DROP TABLE IF EXISTS` before each `CREATE`.
+    pub drop: bool,
+}
+
+/// How many rows one `INSERT` of a dump carries.
+const DUMP_BATCH: usize = 100;
+
+/// Writes `tables` of `database` as a script that makes them again, and returns the number of
+/// rows written. `finished` counts the tables done, for a progress bar.
+pub async fn dump<D: Driver + ?Sized>(
+    driver: &D,
+    database: &str,
+    tables: &[String],
+    options: DumpOptions,
+    finished: &AtomicUsize,
+    out: &mut (impl Write + Send),
+) -> Result<u64> {
+    let mysql = driver.syntax() == crate::sql::Syntax::MySql;
+    writeln!(out, "-- Arumu dump of {database}")?;
+    writeln!(
+        out,
+        "-- {}",
+        chrono::Local::now().format("%Y-%m-%d %H:%M:%S")
+    )?;
+    writeln!(out)?;
+    if mysql {
+        writeln!(out, "SET NAMES utf8mb4;\nSET FOREIGN_KEY_CHECKS = 0;\n")?;
+    }
+    let mut rows = 0;
+    for table in tables {
+        let name = driver.escape_identifier(table);
+        writeln!(out, "-- {table}")?;
+        if options.structure {
+            if options.drop {
+                writeln!(out, "DROP TABLE IF EXISTS {name};")?;
+            }
+            let create = driver.create_statement(database, table).await?;
+            let create = create.trim_end();
+            writeln!(
+                out,
+                "{create}{}",
+                if create.ends_with(';') { "" } else { ";" }
+            )?;
+        }
+        if options.data {
+            rows += dump_rows(driver, database, table, &name, out).await?;
+        }
+        writeln!(out)?;
+        finished.fetch_add(1, Ordering::Relaxed);
+    }
+    if mysql {
+        writeln!(out, "SET FOREIGN_KEY_CHECKS = 1;")?;
+    }
+    out.flush()?;
+    Ok(rows)
+}
+
+/// The rows of a table as `INSERT`s of [`DUMP_BATCH`] rows each, a page read at a time.
+async fn dump_rows<D: Driver + ?Sized>(
+    driver: &D,
+    database: &str,
+    table: &str,
+    name: &str,
+    out: &mut (impl Write + Send),
+) -> Result<u64> {
+    let mut query = TableQuery {
+        database: database.to_owned(),
+        table: table.to_owned(),
+        limit: EXPORT_PAGE,
+        offset: 0,
+        sort: Vec::new(),
+        filter: String::new(),
+    };
+    loop {
+        let page = driver.table_data(&query).await?;
+        let names: Vec<String> = page
+            .data
+            .columns
+            .iter()
+            .map(|c| driver.escape_identifier(c))
+            .collect();
+        for batch in page.data.rows.chunks(DUMP_BATCH) {
+            let lines: Vec<String> = batch
+                .iter()
+                .map(|row| {
+                    let values: Vec<String> = row.iter().map(|v| sql_literal(driver, v)).collect();
+                    format!("({})", values.join(", "))
+                })
+                .collect();
+            writeln!(
+                out,
+                "INSERT INTO {name} ({}) VALUES\n{};",
+                names.join(", "),
+                lines.join(",\n")
+            )?;
+        }
+        let read = page.data.rows.len() as u64;
+        query.offset += read;
+        if read == 0 || query.offset >= page.total {
             return Ok(query.offset);
         }
     }

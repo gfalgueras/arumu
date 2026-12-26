@@ -10,6 +10,7 @@ use gpui_component::WindowExt as _;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 
+use crate::export_db::ExportDatabase;
 use crate::object_forms::{DatabaseForm, Run, TableName, TableNameForm};
 use crate::run_file::RunFile;
 use crate::sidebar::Node;
@@ -46,6 +47,8 @@ pub(crate) enum TreeAction {
     Generate(Template),
     /// Runs a `.sql` file on the database.
     RunFile,
+    /// Writes some of the tables of the database to a `.sql` file.
+    ExportDatabase,
 }
 
 impl TreeAction {
@@ -70,6 +73,7 @@ impl TreeAction {
             TreeAction::ShowDefinition => "tree.show_definition",
             TreeAction::DropObject => "tree.drop_object",
             TreeAction::RunFile => "tree.run_file",
+            TreeAction::ExportDatabase => "tree.export_database",
             TreeAction::Generate(Template::Select) => "tree.generate_select",
             TreeAction::Generate(Template::Insert) => "tree.generate_insert",
             TreeAction::Generate(Template::Update) => "tree.generate_update",
@@ -94,7 +98,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             },
         ],
         Node::Database { .. } => vec![
-            vec![CreateTable, RunFile],
+            vec![CreateTable, RunFile, ExportDatabase],
             vec![Refresh],
             vec![CopyName],
             if manage && alter {
@@ -212,6 +216,12 @@ impl Workspace {
                     connection, name, ..
                 },
             ) => self.choose_script(connection, name, window, cx),
+            (
+                TreeAction::ExportDatabase,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.open_export(connection, name, window, cx),
             (TreeAction::CreateDatabase, Node::Connection { name, .. }) => {
                 self.open_database_form(name, None, window, cx)
             }
@@ -323,6 +333,53 @@ impl Workspace {
             }
             _ => {}
         }
+    }
+
+    /// Lists the tables of a database in a window where some are chosen to be written to a file.
+    pub(crate) fn open_export(
+        &mut self,
+        connection: &str,
+        database: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let (driver, database) = (session.driver.clone(), database.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let (listing, other, name) = (driver.clone(), driver.clone(), database.clone());
+            let tables = backend::run(async move { listing.tables(&name).await }).await;
+            let name = database.clone();
+            // A view has no rows of its own to dump.
+            let views: Vec<String> = backend::run(async move { other.objects(&name).await })
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|o| o.kind == ObjectKind::View)
+                .map(|o| o.name)
+                .collect();
+            let _ = this.update_in(cx, |this, window, cx| match tables {
+                Ok(tables) => {
+                    let names = tables
+                        .into_iter()
+                        .map(|t| t.name)
+                        .filter(|n| !views.contains(n))
+                        .collect();
+                    let form = cx.new(|_| ExportDatabase::new(driver, database, names));
+                    this.database_export = Some(form.clone());
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        dialog
+                            .title(tr("tree.export_database"))
+                            .w(px(480.))
+                            .overlay_closable(false)
+                            .child(form.clone())
+                    });
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// Asks for a `.sql` file to run on the database.

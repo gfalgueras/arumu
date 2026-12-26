@@ -221,3 +221,12 @@ run_file.cancelled: { en: "Cancelled after %{done} of %{total} statements", es: 
 run_file.failed: { en: "Stopped at statement %{done} of %{total}", es: "Detenido en la sentencia %{done} de %{total}", ca: "Aturat a la sentència %{done} de %{total}", fr: "Arrêté à l'instruction %{done} sur %{total}" }
 run_file.close: { en: Close, es: Cerrar, ca: Tancar, fr: Fermer }
 run_file.empty: { en: The file has no statements, es: El archivo no tiene sentencias, ca: El fitxer no té sentències, fr: Le fichier ne contient aucune instruction }
+tree.export_database: { en: Export as SQL…, es: Exportar como SQL…, ca: Exportar com a SQL…, fr: Exporter en SQL… }
+export_db.all: { en: All, es: Todas, ca: Totes, fr: Toutes }
+export_db.none: { en: None, es: Ninguna, ca: Cap, fr: Aucune }
+export_db.structure: { en: Structure (CREATE TABLE), es: Estructura (CREATE TABLE), ca: Estructura (CREATE TABLE), fr: Structure (CREATE TABLE) }
+export_db.data: { en: Data (INSERT), es: Datos (INSERT), ca: Dades (INSERT), fr: Données (INSERT) }
+export_db.drop: { en: Drop each table first, es: Borrar cada tabla antes, ca: Esborrar cada taula abans, fr: Supprimer chaque table avant }
+export_db.export: { en: Export…, es: Exportar…, ca: Exportar…, fr: Exporter… }
+export_db.progress: { en: "%{done} of %{total} tables", es: "%{done} de %{total} tablas", ca: "%{done} de %{total} taules", fr: "%{done} tables sur %{total}" }
+export_db.done: { en: "%{tables} tables exported, %{rows} rows", es: "%{tables} tablas exportadas, %{rows} filas", ca: "%{tables} taules exportades, %{rows} files", fr: "%{tables} tables exportées, %{rows} lignes" }

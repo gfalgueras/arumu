@@ -140,6 +140,59 @@ async fn tables(driver: &Connection, db: &str) {
     }
     assert_eq!(count("pets").await, 2);
 
+    // A dump makes the tables again, rows included, when it is run on an empty database.
+    go(vec!["INSERT INTO pets VALUES (3, 'it''s \\ \"q\"')".into()])
+        .await
+        .unwrap();
+    let mut dump = Vec::new();
+    let finished = std::sync::atomic::AtomicUsize::new(0);
+    let options = transfer::DumpOptions {
+        structure: true,
+        data: true,
+        drop: true,
+    };
+    let tables = vec!["pets".to_owned()];
+    let rows = transfer::dump(&**driver, db, &tables, options, &finished, &mut dump)
+        .await
+        .unwrap();
+    assert_eq!(
+        (rows, finished.load(std::sync::atomic::Ordering::Relaxed)),
+        (3, 1)
+    );
+    let text = String::from_utf8(dump).unwrap();
+    assert!(text.contains("DROP TABLE IF EXISTS"), "{text}");
+    let before = driver.columns(db, "pets").await.unwrap();
+    let statements: Vec<String> = sql::split_statements(&text, driver.syntax())
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    go(statements)
+        .await
+        .unwrap_or_else(|e| panic!("{e}\n{text}"));
+    assert_eq!(count("pets").await, 3);
+    assert_eq!(
+        driver.columns(db, "pets").await.unwrap().len(),
+        before.len()
+    );
+    // The data alone leaves the structure out.
+    let mut data = Vec::new();
+    let only = transfer::DumpOptions {
+        structure: false,
+        drop: false,
+        ..options
+    };
+    transfer::dump(&**driver, db, &tables, only, &finished, &mut data)
+        .await
+        .unwrap();
+    let data = String::from_utf8(data).unwrap();
+    assert!(
+        data.contains("INSERT INTO") && !data.contains("CREATE"),
+        "{data}"
+    );
+    go(vec!["DELETE FROM pets WHERE id = 3".into()])
+        .await
+        .unwrap();
+
     // A script reports how far it got, and stops at the statement that fails.
     let handle = CancelHandle::default();
     let script: Vec<String> = ["SELECT 1", "SELECT 2", "SELEC nope", "SELECT 4"]

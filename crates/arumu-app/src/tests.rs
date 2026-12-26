@@ -965,6 +965,42 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     });
     std::fs::remove_file(&script).unwrap();
 
+    // A database is exported as a script: the tables chosen, structure and data.
+    cx.update(|window, cx| window.close_dialog(cx));
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.open_export("local", "main", window, cx))
+    });
+    wait(cx, "the export window", |cx| {
+        cx.read(|cx| workspace.read(cx).database_export.is_some())
+    });
+    let export = cx.read(|cx| workspace.read(cx).database_export.clone().unwrap());
+    let dump = std::env::temp_dir().join(format!("arumu-ui-dump-{}.sql", std::process::id()));
+    let path = dump.clone();
+    cx.update(|window, cx| {
+        export.update(cx, |export, cx| {
+            export.only(&["ran"]);
+            export.set_options(true, true, true);
+            export.start(path, window, cx)
+        })
+    });
+    wait(cx, "the export", |cx| {
+        cx.read(|cx| matches!(export.read(cx).state, crate::export_db::State::Done(_)))
+    });
+    cx.read(|cx| {
+        assert!(matches!(
+            export.read(cx).state,
+            crate::export_db::State::Done(Ok(3))
+        ));
+    });
+    let text = std::fs::read_to_string(&dump).unwrap();
+    assert!(text.contains("DROP TABLE IF EXISTS \"ran\""), "{text}");
+    assert!(
+        text.contains("CREATE TABLE ran") && text.contains("INSERT INTO \"ran\""),
+        "{text}"
+    );
+    assert!(!text.contains("notes"), "{text}");
+    std::fs::remove_file(&dump).unwrap();
+
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));
     cx.run_until_parked();
     remove_dir(&dir);

@@ -111,6 +111,8 @@ pub struct Workspace {
     pub(crate) new_database: Option<Entity<crate::object_forms::DatabaseForm>>,
     /// The script file being run from the tree.
     pub(crate) file_run: Option<Entity<crate::run_file::RunFile>>,
+    /// The database export last opened.
+    pub(crate) database_export: Option<Entity<crate::export_db::ExportDatabase>>,
     /// The form to rename or copy a table last opened.
     pub(crate) table_name: Option<Entity<crate::object_forms::TableNameForm>>,
     settings_subscription: Option<Subscription>,
@@ -229,6 +231,7 @@ impl Workspace {
             form_subscription: None,
             new_database: None,
             file_run: None,
+            database_export: None,
             table_name: None,
             settings_subscription: None,
         };
