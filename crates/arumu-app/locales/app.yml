@@ -210,3 +210,7 @@ query.format: { en: Format the SQL (Ctrl+Shift+F), es: Dar formato al SQL (Ctrl+
 query.open_file: { en: Open a .sql file, es: Abrir un archivo .sql, ca: Obrir un fitxer .sql, fr: Ouvrir un fichier .sql }
 query.save_file: { en: Save to a .sql file, es: Guardar en un archivo .sql, ca: Desar en un fitxer .sql, fr: Enregistrer dans un fichier .sql }
 query.saved: { en: Saved, es: Guardado, ca: Desat, fr: Enregistré }
+tree.generate_select: { en: Generate SELECT, es: Generar SELECT, ca: Generar SELECT, fr: Générer un SELECT }
+tree.generate_insert: { en: Generate INSERT, es: Generar INSERT, ca: Generar INSERT, fr: Générer un INSERT }
+tree.generate_update: { en: Generate UPDATE, es: Generar UPDATE, ca: Generar UPDATE, fr: Générer un UPDATE }
+tree.generate_delete: { en: Generate DELETE, es: Generar DELETE, ca: Generar DELETE, fr: Générer un DELETE }

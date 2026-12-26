@@ -266,6 +266,16 @@ pub trait Admin: Dialect + Send + Sync {
     fn create_table_sql(&self, database: &str, table: &str) -> Result<String> {
         objects::create_table(self, database, table)
     }
+    /// A statement over a table to start from, written with the table's own columns.
+    fn template_sql(
+        &self,
+        template: objects::Template,
+        database: &str,
+        table: &str,
+        columns: &[ColumnInfo],
+    ) -> String {
+        objects::template(self, template, database, table, columns)
+    }
     fn drop_table_sql(&self, database: &str, table: &str) -> Result<String> {
         objects::drop_table(self, database, table)
     }

@@ -64,7 +64,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] D6. Several result sets of a script, one tab each
 - [ ] D7. Bind parameters (`:name`) asked in a dialog
 - [ ] D8. Insert SQL functions and keywords from a menu
-- [ ] D9. Query helpers: generate SELECT, INSERT, UPDATE, DELETE, CREATE for the table in the tree
+- [x] D9. Query helpers: generate SELECT, INSERT, UPDATE, DELETE for the table in the tree (CREATE is "Copy CREATE")
 - [ ] D10. Set stop-on-error; run with "continue after error" (Electron parity)
 - [ ] D11. Word wrap, zoom, show whitespace
 - [ ] D12. Duplicate line, move line, select word occurrences

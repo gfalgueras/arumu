@@ -4,6 +4,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
+use arumu_core::sql::objects::Template;
 use arumu_core::storage::{Settings, Storage};
 use arumu_core::transfer::ExportFormat;
 use arumu_core::{CancelHandle, ColumnInfo, Connection, Position, RowEdit, SchemaChange, Value};
@@ -900,6 +901,23 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         })
     });
     assert!(cx.read(|cx| workspace.read(cx).view == View::Data));
+
+    // Generating a statement opens a tab with it, over the columns of the table.
+    let tabs = cx.read(|cx| workspace.read(cx).tabs.len());
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&line, TreeAction::Generate(Template::Insert), window, cx)
+        })
+    });
+    wait(cx, "the generated tab", |cx| {
+        cx.read(|cx| workspace.read(cx).tabs.len() == tabs + 1)
+    });
+    let query = cx.read(|cx| workspace.read(cx).active_view()).unwrap();
+    let sql = cx.read(|cx| query.read(cx).sql(cx));
+    assert!(
+        sql.starts_with("INSERT INTO \"notes\" (") && sql.contains("VALUES ("),
+        "{sql}"
+    );
 
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));
     cx.run_until_parked();

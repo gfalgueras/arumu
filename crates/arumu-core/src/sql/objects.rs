@@ -3,6 +3,7 @@
 //! between engines are in one place.
 
 use super::Syntax;
+use crate::admin::ColumnInfo;
 use crate::driver::Dialect;
 use crate::error::{Error, Result};
 use crate::types::{DbObject, ObjectKind};
@@ -316,9 +317,185 @@ pub fn copy_table<D: Dialect + ?Sized>(
     Ok(statements)
 }
 
+/// A statement to start from, which the person completes in the editor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Template {
+    Select,
+    Insert,
+    Update,
+    Delete,
+}
+
+impl Template {
+    pub const ALL: [Template; 4] = [
+        Template::Select,
+        Template::Insert,
+        Template::Update,
+        Template::Delete,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Template::Select => "SELECT",
+            Template::Insert => "INSERT",
+            Template::Update => "UPDATE",
+            Template::Delete => "DELETE",
+        }
+    }
+}
+
+/// A statement over a table that is safe until it is edited: an `UPDATE` or `DELETE` is aimed at
+/// `NULL`, which no row equals, so it changes nothing as it stands.
+pub fn template<D: Dialect + ?Sized>(
+    dialect: &D,
+    template: Template,
+    database: &str,
+    table: &str,
+    columns: &[ColumnInfo],
+) -> String {
+    let name = qualified(dialect, database, table);
+    let ident = |c: &ColumnInfo| dialect.escape_identifier(&c.name);
+    let writable: Vec<&ColumnInfo> = columns.iter().filter(|c| c.generated.is_none()).collect();
+    let keys: Vec<&ColumnInfo> = columns.iter().filter(|c| c.primary_key).collect();
+    let target = || {
+        // The key if there is one, or else the first column, for the person to change.
+        let by: Vec<&ColumnInfo> = if keys.is_empty() {
+            columns.iter().take(1).collect()
+        } else {
+            keys.clone()
+        };
+        let conditions: Vec<String> = by.iter().map(|c| format!("{} = NULL", ident(c))).collect();
+        if conditions.is_empty() {
+            "WHERE 1 = 0".to_owned()
+        } else {
+            format!("WHERE {}", conditions.join(" AND "))
+        }
+    };
+    match template {
+        Template::Select => {
+            let names: Vec<String> = columns.iter().map(ident).collect();
+            let list = if names.is_empty() {
+                "*".to_owned()
+            } else {
+                names.join(", ")
+            };
+            format!("SELECT {list}\nFROM {name}\nLIMIT 1000;")
+        }
+        Template::Insert => {
+            let names: Vec<String> = writable.iter().map(|c| ident(c)).collect();
+            // SQLite has no DEFAULT in a list of values.
+            let defaults = dialect.syntax() != Syntax::Sqlite;
+            let values: Vec<&str> = writable
+                .iter()
+                .map(|c| {
+                    let counts = c.extra.to_lowercase().contains("auto_increment")
+                        || c.extra.to_lowercase().contains("identity");
+                    if defaults && (c.default.is_some() || counts) {
+                        "DEFAULT"
+                    } else {
+                        "NULL"
+                    }
+                })
+                .collect();
+            format!(
+                "INSERT INTO {name} ({})\nVALUES ({});",
+                names.join(", "),
+                values.join(", ")
+            )
+        }
+        Template::Update => {
+            let mut set: Vec<&ColumnInfo> = writable
+                .iter()
+                .copied()
+                .filter(|c| !c.primary_key)
+                .collect();
+            if set.is_empty() {
+                set = writable.clone();
+            }
+            let assignments: Vec<String> =
+                set.iter().map(|c| format!("{} = NULL", ident(c))).collect();
+            format!(
+                "UPDATE {name}\nSET {}\n{};",
+                assignments.join(", "),
+                target()
+            )
+        }
+        Template::Delete => format!("DELETE FROM {name}\n{};", target()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Quoting(Syntax);
+    impl Dialect for Quoting {
+        fn escape_identifier(&self, name: &str) -> String {
+            format!("`{name}`")
+        }
+        fn escape_literal(&self, value: &str) -> String {
+            format!("'{value}'")
+        }
+        fn placeholder(&self, _: usize) -> String {
+            "?".into()
+        }
+        fn syntax(&self) -> Syntax {
+            self.0
+        }
+    }
+
+    fn column(name: &str, key: bool) -> ColumnInfo {
+        ColumnInfo {
+            name: name.into(),
+            column_type: "int".into(),
+            primary_key: key,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn writes_statements_to_start_from() {
+        let mut generated = column("total", false);
+        generated.generated = Some(("a + b".into(), false));
+        let mut counter = column("id", true);
+        counter.extra = "auto_increment".into();
+        let columns = vec![counter, column("name", false), generated];
+        let mysql = Quoting(Syntax::MySql);
+        let sql = |t| template(&mysql, t, "db", "people", &columns);
+        assert_eq!(
+            sql(Template::Select),
+            "SELECT `id`, `name`, `total`\nFROM `db`.`people`\nLIMIT 1000;"
+        );
+        // The counting key takes its default, and a generated column is left out.
+        assert_eq!(
+            sql(Template::Insert),
+            "INSERT INTO `db`.`people` (`id`, `name`)\nVALUES (DEFAULT, NULL);"
+        );
+        // Aimed at NULL, which no row equals, until it is edited.
+        assert_eq!(
+            sql(Template::Update),
+            "UPDATE `db`.`people`\nSET `name` = NULL\nWHERE `id` = NULL;"
+        );
+        assert_eq!(
+            sql(Template::Delete),
+            "DELETE FROM `db`.`people`\nWHERE `id` = NULL;"
+        );
+        // SQLite cannot say DEFAULT, and a table without a key is aimed at its first column.
+        let lite = Quoting(Syntax::Sqlite);
+        let plain = vec![column("a", false), column("b", false)];
+        assert_eq!(
+            template(&lite, Template::Insert, "main", "t", &columns),
+            "INSERT INTO `people` (`id`, `name`)\nVALUES (NULL, NULL);".replace("people", "t")
+        );
+        assert_eq!(
+            template(&lite, Template::Delete, "main", "t", &plain),
+            "DELETE FROM `t`\nWHERE `a` = NULL;"
+        );
+        assert_eq!(
+            template(&lite, Template::Delete, "main", "t", &[]),
+            "DELETE FROM `t`\nWHERE 1 = 0;"
+        );
+    }
 
     #[test]
     fn finds_the_name_in_a_create_statement() {

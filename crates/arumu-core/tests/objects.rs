@@ -127,6 +127,19 @@ async fn tables(driver: &Connection, db: &str) {
     .await
     .unwrap();
 
+    // The statements to start from are valid on the engine, and change nothing as they stand.
+    let columns = driver.columns(db, "pets").await.unwrap();
+    for template in sql::objects::Template::ALL {
+        let sql = driver.template_sql(template, db, "pets", &columns);
+        assert!(sql.contains("pets"), "{sql}");
+        if template != sql::objects::Template::Insert {
+            go(vec![sql.clone()])
+                .await
+                .unwrap_or_else(|e| panic!("{sql}: {e}"));
+        }
+    }
+    assert_eq!(count("pets").await, 2);
+
     // A new table starts with a key that counts up by itself.
     go(vec![driver.create_table_sql(db, "fresh").unwrap()])
         .await

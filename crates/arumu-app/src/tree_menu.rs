@@ -1,5 +1,6 @@
 //! The right-click menu of the tree, and what its entries do.
 
+use arumu_core::sql::objects::Template;
 use arumu_core::{CancelHandle, DbObject, ObjectKind};
 use gpui::{
     AppContext as _, ClipboardItem, Context, ParentElement as _, SharedString, WeakEntity, Window,
@@ -40,6 +41,8 @@ pub(crate) enum TreeAction {
     /// Shows the statement that creates a view, routine, trigger or event.
     ShowDefinition,
     DropObject,
+    /// Opens a new tab with a statement over the table.
+    Generate(Template),
 }
 
 impl TreeAction {
@@ -63,6 +66,10 @@ impl TreeAction {
             TreeAction::DropTable => "tree.drop_table",
             TreeAction::ShowDefinition => "tree.show_definition",
             TreeAction::DropObject => "tree.drop_object",
+            TreeAction::Generate(Template::Select) => "tree.generate_select",
+            TreeAction::Generate(Template::Insert) => "tree.generate_insert",
+            TreeAction::Generate(Template::Update) => "tree.generate_update",
+            TreeAction::Generate(Template::Delete) => "tree.generate_delete",
         })
     }
 }
@@ -96,6 +103,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
         Node::Table { view: true, .. } => vec![
             vec![OpenData, OpenStructure],
             vec![CopyName, ShowDefinition, CopyCreate],
+            vec![Generate(Template::Select)],
             vec![DropObject],
             vec![Refresh],
         ],
@@ -107,6 +115,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
         Node::Table { .. } => vec![
             vec![OpenData, OpenStructure],
             vec![CopyName, CopyCreate],
+            Template::ALL.into_iter().map(Generate).collect(),
             vec![RenameTable, DuplicateTable],
             vec![TruncateTable, DropTable],
             vec![Refresh],
@@ -245,6 +254,33 @@ impl Workspace {
                 TreeAction::ShowDefinition | TreeAction::CopyCreate,
                 Node::Table { view: true, .. } | Node::Object { .. },
             ) => self.object_definition(node, action, window, cx),
+            (
+                TreeAction::Generate(template),
+                Node::Table {
+                    connection,
+                    database,
+                    name,
+                    ..
+                },
+            ) => {
+                let Some(session) = self.sessions.get(connection) else {
+                    return;
+                };
+                let (driver, database, table) =
+                    (session.driver.clone(), database.clone(), name.to_string());
+                cx.spawn_in(window, async move |this, cx| {
+                    let result = backend::run(async move {
+                        let columns = driver.columns(&database, &table).await?;
+                        Ok(driver.template_sql(template, &database, &table, &columns))
+                    })
+                    .await;
+                    let _ = this.update_in(cx, |this, window, cx| match result {
+                        Ok(sql) => this.open_query_with(&sql, window, cx),
+                        Err(error) => notify_error(window, cx, error),
+                    });
+                })
+                .detach();
+            }
             (TreeAction::DropObject, Node::Table { view: true, .. } | Node::Object { .. }) => {
                 self.drop_object(node, window, cx)
             }
@@ -277,6 +313,17 @@ impl Workspace {
             }
             _ => {}
         }
+    }
+
+    /// A new tab holding `sql`, so that what is already in the editors is not lost.
+    pub(crate) fn open_query_with(
+        &mut self,
+        sql: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.add_tab(window, cx);
+        self.insert_query(sql, window, cx);
     }
 
     /// What a line stands for, when it is a view, routine, trigger or event.

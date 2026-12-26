@@ -667,7 +667,7 @@ impl Workspace {
     }
 
     /// Puts a query from a side panel in the editor in view.
-    fn insert_query(&mut self, sql: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn insert_query(&mut self, sql: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(view) = self.active_view() else {
             return;
         };
