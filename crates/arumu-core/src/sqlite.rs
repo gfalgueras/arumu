@@ -13,9 +13,9 @@ use rusqlite::{Connection, params_from_iter};
 use crate::admin::{Cancellation, TypeFamily};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
-    Admin, CancelHandle, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver, Error,
-    ForeignKey, IndexInfo, IndexKind, ObjectKind, QueryOutput, Result, RowEdit, Rows, SchemaChange,
-    SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
+    Admin, CancelHandle, CheckConstraint, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver,
+    Error, ForeignKey, IndexInfo, IndexKind, ObjectKind, QueryOutput, Result, RowEdit, Rows,
+    SchemaChange, SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
 };
 
 /// The only database a connection shows.
@@ -430,6 +430,14 @@ impl Admin for SqliteDriver {
             Ok(indexes)
         })
         .await
+    }
+
+    async fn checks(&self, _database: &str, _table: &str) -> Result<Vec<CheckConstraint>> {
+        Ok(Vec::new())
+    }
+
+    fn supports_checks(&self) -> bool {
+        false
     }
 
     async fn foreign_keys(&self, _database: &str, table: &str) -> Result<Vec<ForeignKey>> {

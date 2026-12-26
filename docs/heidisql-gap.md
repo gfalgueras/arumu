@@ -30,7 +30,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 
 - [x] B1. Table options: engine, row format, collation, comment, auto-increment (MySQL; comment on PostgreSQL)
 - [x] B2. Column default kinds: none, NULL, text, expression, and ON UPDATE CURRENT_TIMESTAMP
-- [ ] B3. Check constraints (list, add, drop) on MySQL 8 and PostgreSQL
+- [x] B3. Check constraints (list, add, edit, drop) on MySQL/MariaDB and PostgreSQL; SQLite needs the table rebuilt (B6)
 - [ ] B4. Index method (BTREE/HASH), index column length and sort order
 - [ ] B5. Partitions (read only listing) (skip until requested: rarely used)
 - [ ] B6. Columns on SQLite that need the table rebuilt (change type, drop key)

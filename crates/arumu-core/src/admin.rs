@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use crate::sql::{Syntax, objects};
-use crate::{DbObject, Dialect, Result, Rows, Value};
+use crate::{DbObject, Dialect, Error, Result, Rows, Value};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ColumnInfo {
@@ -68,6 +68,34 @@ pub struct ForeignKey {
     pub on_delete: String,
 }
 
+/// A rule every row of a table has to meet.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CheckConstraint {
+    /// Empty for the engine to name it.
+    pub name: String,
+    /// The condition, without the `CHECK ( )` around it.
+    pub expression: String,
+}
+
+/// `ADD CONSTRAINT name CHECK (expression)`, the clause both MySQL and PostgreSQL take.
+pub(crate) fn add_check_clause<D: Dialect + ?Sized>(
+    dialect: &D,
+    check: &CheckConstraint,
+) -> Result<String> {
+    let expression = check.expression.trim();
+    if expression.is_empty() {
+        return Err(Error::Invalid("a check needs a condition".into()));
+    }
+    let mut sql = String::from("ADD");
+    if !check.name.trim().is_empty() {
+        sql += &format!(
+            " CONSTRAINT {}",
+            dialect.escape_identifier(check.name.trim())
+        );
+    }
+    Ok(sql + &format!(" CHECK ({expression})"))
+}
+
 pub const FOREIGN_KEY_RULES: [&str; 5] = [
     "CASCADE",
     "NO ACTION",
@@ -122,6 +150,8 @@ pub enum SchemaChange {
     DropIndex(IndexInfo),
     AddForeignKey(ForeignKey),
     DropForeignKey(String),
+    AddCheck(CheckConstraint),
+    DropCheck(String),
     /// The options of the table, from what they were to what they will be.
     SetOptions {
         old: TableOptions,
@@ -130,6 +160,15 @@ pub enum SchemaChange {
 }
 
 impl SchemaChange {
+    /// Alters the checks of a table as this change would.
+    pub fn preview_checks(&self, checks: &mut Vec<CheckConstraint>) {
+        match self {
+            SchemaChange::AddCheck(check) => checks.push(check.clone()),
+            SchemaChange::DropCheck(name) => checks.retain(|c| c.name != *name),
+            _ => {}
+        }
+    }
+
     /// Alters a description of a table as this change would alter the table,
     /// so that several changes can be prepared before any of them is run.
     pub fn preview(
@@ -176,7 +215,9 @@ impl SchemaChange {
             SchemaChange::AddForeignKey(key) => foreign_keys.push(key.clone()),
             SchemaChange::DropForeignKey(name) => foreign_keys.retain(|k| k.name != *name),
             // Not part of the description of columns, indexes and keys.
-            SchemaChange::SetOptions { .. } => {}
+            SchemaChange::SetOptions { .. }
+            | SchemaChange::AddCheck(_)
+            | SchemaChange::DropCheck(_) => {}
         }
     }
 }
@@ -260,6 +301,10 @@ impl CancelHandle {
 pub trait Admin: Dialect + Send + Sync {
     async fn indexes(&self, database: &str, table: &str) -> Result<Vec<IndexInfo>>;
     async fn foreign_keys(&self, database: &str, table: &str) -> Result<Vec<ForeignKey>>;
+    /// The checks of a table; empty where the engine has none to show.
+    async fn checks(&self, database: &str, table: &str) -> Result<Vec<CheckConstraint>>;
+    /// Whether checks can be added and dropped.
+    fn supports_checks(&self) -> bool;
     async fn create_statement(&self, database: &str, table: &str) -> Result<String>;
     /// The statements that make `change`. What the user is shown is exactly
     /// what [`crate::Driver::execute`] is then given.

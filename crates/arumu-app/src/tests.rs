@@ -1003,6 +1003,31 @@ fn manage_data_structure_and_server(cx: &mut TestAppContext) {
         Some("people of the test".to_owned())
     );
 
+    // A check is prepared, shown with the pending changes, applied and found again.
+    let check = arumu_core::CheckConstraint {
+        name: "named".into(),
+        expression: "`id` > 0".into(),
+    };
+    cx.update(|window, cx| {
+        structure.update(cx, |this, cx| {
+            this.request(&[SchemaChange::AddCheck(check)], window, cx)
+        })
+    });
+    assert_eq!(cx.read(|cx| structure.read(cx).structure.checks.len()), 1);
+    cx.update(|window, cx| structure.update(cx, |this, cx| this.apply(window, cx)));
+    wait(cx, "the check to be saved", |cx| {
+        cx.read(|cx| {
+            let structure = structure.read(cx);
+            !structure.loading
+                && structure.pending_count() == 0
+                && structure.structure.checks.len() == 1
+        })
+    });
+    assert_eq!(
+        cx.read(|cx| structure.read(cx).structure.checks[0].name.clone()),
+        "named"
+    );
+
     // Server views.
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| this.activate(View::Processes, window, cx))

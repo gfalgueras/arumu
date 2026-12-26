@@ -13,12 +13,14 @@ use tokio_postgres::types::private::BytesMut;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
-use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, first_row, shares};
+use crate::admin::{
+    Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause, first_row, shares,
+};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
-    Admin, CancelHandle, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver, Error,
-    ForeignKey, IndexInfo, IndexKind, ObjectKind, Position, QueryOutput, Result, RowEdit, Rows,
-    SchemaChange, SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
+    Admin, CancelHandle, CheckConstraint, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver,
+    Error, ForeignKey, IndexInfo, IndexKind, ObjectKind, Position, QueryOutput, Result, RowEdit,
+    Rows, SchemaChange, SortDirection, StatementRun, TableInfo, TablePage, TableQuery, Value, log,
 };
 
 pub(crate) const SCHEMA: &str = "public";
@@ -598,6 +600,38 @@ impl Admin for PostgresDriver {
         Ok(indexes)
     }
 
+    async fn checks(&self, database: &str, table: &str) -> Result<Vec<CheckConstraint>> {
+        let sql = format!(
+            "SELECT conname, pg_get_constraintdef(oid) FROM pg_constraint \
+             WHERE contype = 'c' AND conrelid = {} ORDER BY conname",
+            self.regclass(table)
+        );
+        Ok(self
+            .catalog(database, &sql)
+            .await?
+            .iter()
+            .map(|row| {
+                // The server writes `CHECK ((condition))`.
+                let definition = text(row.get(1));
+                let expression = definition
+                    .strip_prefix("CHECK (")
+                    .and_then(|d| {
+                        d.strip_suffix(')')
+                            .or_else(|| d.strip_suffix(") NOT VALID"))
+                    })
+                    .unwrap_or(&definition);
+                CheckConstraint {
+                    name: text(row.first()),
+                    expression: expression.to_owned(),
+                }
+            })
+            .collect())
+    }
+
+    fn supports_checks(&self) -> bool {
+        true
+    }
+
     async fn foreign_keys(&self, database: &str, table: &str) -> Result<Vec<ForeignKey>> {
         let sql = format!(
             "SELECT c.conname, a.attname, r.relname, f.attname, c.confupdtype, c.confdeltype \
@@ -856,8 +890,11 @@ impl Admin for PostgresDriver {
                 }
                 vec![sql]
             }
-            SchemaChange::DropForeignKey(name) => {
+            SchemaChange::DropForeignKey(name) | SchemaChange::DropCheck(name) => {
                 vec![format!("{alter} DROP CONSTRAINT {}", ident(name))]
+            }
+            SchemaChange::AddCheck(check) => {
+                vec![format!("{alter} {}", add_check_clause(self, check)?)]
             }
             SchemaChange::SetOptions { old, new } => {
                 crate::sql::objects::table_options(self, database, table, old, new)?

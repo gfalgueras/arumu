@@ -2,7 +2,8 @@
 
 use arumu_core::admin::{FOREIGN_KEY_RULES, ROW_FORMATS};
 use arumu_core::{
-    ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position, SchemaChange, TableOptions, TypeFamily,
+    CheckConstraint, ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position, SchemaChange,
+    TableOptions, TypeFamily,
 };
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -599,6 +600,60 @@ impl Render for ForeignKeyForm {
                     .child(field("schema.on_update", Select::new(&self.on_update)).flex_1())
                     .child(field("schema.on_delete", Select::new(&self.on_delete)).flex_1()),
             )
+            .child(save_button(cx, Self::submit))
+    }
+}
+
+/// A condition every row of the table has to meet.
+pub struct CheckForm {
+    /// The check being changed; `None` when adding one.
+    original: Option<CheckConstraint>,
+    name: Entity<InputState>,
+    expression: Entity<InputState>,
+}
+
+impl EventEmitter<Submitted> for CheckForm {}
+
+impl CheckForm {
+    pub fn new(
+        original: Option<CheckConstraint>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let shown = original.as_ref();
+        CheckForm {
+            name: input(shown.map_or("", |c| &c.name), window, cx),
+            expression: input(shown.map_or("", |c| &c.expression), window, cx),
+            original,
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let check = CheckConstraint {
+            name: self.name.read(cx).value().trim().to_owned(),
+            expression: self.expression.read(cx).value().trim().to_owned(),
+        };
+        let changes = match &self.original {
+            Some(original) if *original == check => Vec::new(),
+            Some(original) => vec![
+                SchemaChange::DropCheck(original.name.clone()),
+                SchemaChange::AddCheck(check),
+            ],
+            None => vec![SchemaChange::AddCheck(check)],
+        };
+        cx.emit(Submitted(changes));
+    }
+}
+
+impl Render for CheckForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        v_flex()
+            .gap_3()
+            .child(field("schema.name", Input::new(&self.name)))
+            .child(field(
+                "schema.check_condition",
+                Input::new(&self.expression),
+            ))
             .child(save_button(cx, Self::submit))
     }
 }

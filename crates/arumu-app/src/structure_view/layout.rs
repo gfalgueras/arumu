@@ -794,6 +794,59 @@ impl StructureView {
         rows
     }
 
+    fn render_checks(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        if self.structure.checks.is_empty() {
+            return vec![self.render_empty("schema.no_checks", cx)];
+        }
+        let mut rows = vec![Self::head(
+            vec![
+                cell(200., tr("schema.name")),
+                rest(tr("schema.check_condition")),
+                cell(ACTIONS, ""),
+            ],
+            cx,
+        )];
+        let (mono, link) = (cx.theme().mono_font_family.clone(), cx.theme().link);
+        for (index, check) in self.structure.checks.iter().enumerate() {
+            let drop = SchemaChange::DropCheck(check.name.clone());
+            rows.push(Self::line(
+                vec![
+                    cell(
+                        200.,
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(SharedString::from(check.name.clone())),
+                    ),
+                    rest(
+                        div()
+                            .font_family(mono.clone())
+                            .text_color(link)
+                            .child(SharedString::from(check.expression.clone())),
+                    ),
+                    cell(
+                        ACTIONS,
+                        h_flex()
+                            .child(
+                                Self::icon_button(
+                                    ("edit-check", index),
+                                    KitIcon::Pencil,
+                                    tr("conn.edit"),
+                                )
+                                .on_click(cx.listener(
+                                    move |this, _, window, cx| {
+                                        this.edit_check(Some(index), window, cx)
+                                    },
+                                )),
+                            )
+                            .child(self.remove_button(("drop-check", index), drop, cx)),
+                    ),
+                ],
+                cx,
+            ));
+        }
+        rows
+    }
+
     fn render_empty(&self, key: &str, cx: &Context<Self>) -> Div {
         div()
             .p_4()
@@ -928,15 +981,23 @@ impl StructureView {
         let mut tabs = vec![
             ("schema.indexes", self.structure.indexes.len()),
             ("schema.foreign_keys", self.structure.foreign_keys.len()),
-            ("schema.maintenance", 0),
         ];
+        // Checks can be changed on some engines only.
+        if self
+            .source
+            .as_ref()
+            .is_some_and(|s| s.driver.supports_checks())
+        {
+            tabs.push(("schema.checks", self.structure.checks.len()));
+        }
+        tabs.push(("schema.maintenance", 0));
         // Where the engine has options to set, they have a tab of their own.
         if self.structure.options.is_some() {
             tabs.push(("schema.options", 0));
         }
         let section = self.section.min(tabs.len() - 1);
-        let add = match section {
-            0 => Some(
+        let add = match tabs[section].0 {
+            "schema.indexes" => Some(
                 Button::new("add-index")
                     .ghost()
                     .xsmall()
@@ -945,7 +1006,7 @@ impl StructureView {
                     .text_color(theme.link)
                     .on_click(cx.listener(|this, _, window, cx| this.edit_index(None, window, cx))),
             ),
-            1 => Some(
+            "schema.foreign_keys" => Some(
                 Button::new("add-key")
                     .ghost()
                     .xsmall()
@@ -956,7 +1017,16 @@ impl StructureView {
                         cx.listener(|this, _, window, cx| this.edit_foreign_key(None, window, cx)),
                     ),
             ),
-            3 => Some(
+            "schema.checks" => Some(
+                Button::new("add-check")
+                    .ghost()
+                    .xsmall()
+                    .icon(KitIcon::Plus)
+                    .label(tr("schema.add_check"))
+                    .text_color(theme.link)
+                    .on_click(cx.listener(|this, _, window, cx| this.edit_check(None, window, cx))),
+            ),
+            "schema.options" => Some(
                 Button::new("edit-options")
                     .ghost()
                     .xsmall()
@@ -967,10 +1037,11 @@ impl StructureView {
             ),
             _ => None,
         };
-        let rows = match section {
-            0 => self.render_indexes(cx),
-            1 => self.render_foreign_keys(cx),
-            2 => self.render_maintenance(cx),
+        let rows = match tabs[section].0 {
+            "schema.indexes" => self.render_indexes(cx),
+            "schema.foreign_keys" => self.render_foreign_keys(cx),
+            "schema.checks" => self.render_checks(cx),
+            "schema.maintenance" => self.render_maintenance(cx),
             _ => self.render_options(cx),
         };
         let bar = TabBar::new("structure-tabs")

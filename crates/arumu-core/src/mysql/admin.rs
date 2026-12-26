@@ -9,12 +9,13 @@ use mysql_async::{Conn, Params, Row};
 
 use super::{MySqlDriver, optional_string, string, to_rows};
 use crate::admin::{
-    Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, first_row, shares,
+    Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause,
+    first_row, shares,
 };
 use crate::sql::objects;
 use crate::{
-    Admin, CancelHandle, ColumnInfo, DbObject, Dialect, Error, ForeignKey, IndexInfo, IndexKind,
-    ObjectKind, Position, Result, Rows, SchemaChange, Value, log,
+    Admin, CancelHandle, CheckConstraint, ColumnInfo, DbObject, Dialect, Error, ForeignKey,
+    IndexInfo, IndexKind, ObjectKind, Position, Result, Rows, SchemaChange, Value, log,
 };
 
 /// Keeps multi-row INSERTs well under every server's parameter limit.
@@ -243,6 +244,39 @@ impl Admin for MySqlDriver {
         Ok(indexes)
     }
 
+    async fn checks(&self, database: &str, table: &str) -> Result<Vec<CheckConstraint>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .exec(
+                "SELECT c.CONSTRAINT_NAME, c.CHECK_CLAUSE \
+                 FROM information_schema.CHECK_CONSTRAINTS c \
+                 JOIN information_schema.TABLE_CONSTRAINTS t \
+                 ON t.CONSTRAINT_SCHEMA = c.CONSTRAINT_SCHEMA \
+                 AND t.CONSTRAINT_NAME = c.CONSTRAINT_NAME \
+                 WHERE t.TABLE_SCHEMA = ? AND t.TABLE_NAME = ? AND t.CONSTRAINT_TYPE = 'CHECK' \
+                 ORDER BY c.CONSTRAINT_NAME",
+                (database, table),
+            )
+            .await
+            // Servers before checks existed have no such table.
+            .unwrap_or_default();
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let mut v = row.unwrap().into_iter();
+                CheckConstraint {
+                    name: string(&mut v),
+                    expression: string(&mut v),
+                }
+            })
+            .collect())
+    }
+
+    fn supports_checks(&self) -> bool {
+        true
+    }
+
     async fn foreign_keys(&self, database: &str, table: &str) -> Result<Vec<ForeignKey>> {
         let rows: Vec<Row> = self
             .conn(None)
@@ -381,6 +415,10 @@ impl Admin for MySqlDriver {
             }
             SchemaChange::DropForeignKey(name) => {
                 format!("DROP FOREIGN KEY {}", self.escape_identifier(name))
+            }
+            SchemaChange::AddCheck(check) => add_check_clause(self, check)?,
+            SchemaChange::DropCheck(name) => {
+                format!("DROP CONSTRAINT {}", self.escape_identifier(name))
             }
         };
         Ok(vec![format!("{alter} {action}")])

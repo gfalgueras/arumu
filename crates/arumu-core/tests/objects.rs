@@ -202,6 +202,47 @@ async fn tables(driver: &Connection, db: &str) {
         "{pets:?}"
     );
 
+    // A check is added, listed, refuses what it should, and dropped.
+    assert_eq!(
+        driver.supports_checks(),
+        driver.syntax() != sql::Syntax::Sqlite
+    );
+    if driver.supports_checks() {
+        assert!(driver.checks(db, "pets").await.unwrap().is_empty());
+        let check = CheckConstraint {
+            name: "positive_id".into(),
+            expression: "id > 0".into(),
+        };
+        for statement in driver
+            .schema_change_sql(db, "pets", &SchemaChange::AddCheck(check))
+            .unwrap()
+        {
+            go(vec![statement]).await.unwrap();
+        }
+        let listed = driver.checks(db, "pets").await.unwrap();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].name, "positive_id");
+        assert!(listed[0].expression.contains("id"), "{listed:?}");
+        assert!(
+            go(vec!["INSERT INTO pets VALUES (-1, 'bad')".into()])
+                .await
+                .is_err()
+        );
+        for statement in driver
+            .schema_change_sql(db, "pets", &SchemaChange::DropCheck("positive_id".into()))
+            .unwrap()
+        {
+            go(vec![statement]).await.unwrap();
+        }
+        assert!(driver.checks(db, "pets").await.unwrap().is_empty());
+        let none = CheckConstraint::default();
+        assert!(
+            driver
+                .schema_change_sql(db, "pets", &SchemaChange::AddCheck(none))
+                .is_err()
+        );
+    }
+
     // The statements to start from are valid on the engine, and change nothing as they stand.
     let columns = driver.columns(db, "pets").await.unwrap();
     for template in sql::objects::Template::ALL {
