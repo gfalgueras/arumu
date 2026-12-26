@@ -527,6 +527,9 @@ impl DataView {
                     _ => window.push_notification(Notification::warning(tr("data.no_key")), cx),
                 }
             }
+            CellAction::DuplicateRow => {
+                self.duplicate_row(row, window, cx);
+            }
             CellAction::CopyRows(format) => self.copy_rows(row, format, window, cx),
             CellAction::DeleteRow => {
                 let rows = self.grid.read(cx).delegate().rows_for(row);
@@ -793,32 +796,51 @@ impl DataView {
         .detach();
     }
 
-    pub(crate) fn open_insert(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(source) = &self.source else { return };
-        let columns = source.columns.clone();
-        if columns.is_empty() {
-            return;
-        }
-        let form = cx.new(|cx| RowForm::new(&columns, window, cx));
-        self.form_subscription = Some(cx.subscribe_in(&form, window, Self::insert));
-        window.open_dialog(cx, move |dialog, _, _| {
-            dialog
-                .title(tr("data.add_row"))
-                .w(px(640.))
-                .child(form.clone())
-        });
-    }
-
-    #[cfg(test)]
-    pub(crate) fn insert_form(
+    pub(crate) fn open_insert(
         &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Entity<RowForm> {
-        let columns = self.source.as_ref().expect("a table").columns.clone();
-        let form = cx.new(|cx| RowForm::new(&columns, window, cx));
+    ) -> Option<Entity<RowForm>> {
+        self.open_insert_form(&[], "data.add_row", window, cx)
+    }
+
+    /// The form to add a row that starts with the values of `row`.
+    pub(crate) fn duplicate_row(
+        &mut self,
+        row: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<RowForm>> {
+        let data = &self.grid.read(cx).delegate().data;
+        let values = data.rows.get(row)?;
+        let values: Vec<(String, Value)> = data
+            .columns
+            .iter()
+            .cloned()
+            .zip(values.iter().cloned())
+            .collect();
+        self.open_insert_form(&values, "data.duplicate_row", window, cx)
+    }
+
+    fn open_insert_form(
+        &mut self,
+        values: &[(String, Value)],
+        title: &'static str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<RowForm>> {
+        let source = self.source.as_ref()?;
+        let columns = source.columns.clone();
+        if columns.is_empty() {
+            return None;
+        }
+        let form = cx.new(|cx| RowForm::new(&columns, values, window, cx));
         self.form_subscription = Some(cx.subscribe_in(&form, window, Self::insert));
-        form
+        let shown = form.clone();
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(tr(title)).w(px(640.)).child(shown.clone())
+        });
+        Some(form)
     }
 
     fn insert(
@@ -1094,9 +1116,9 @@ impl Render for DataView {
                             .primary()
                             .icon(KitIcon::Plus)
                             .label(tr("data.add_row"))
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.open_insert(window, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_insert(window, cx);
+                            })),
                     )
                     .child(
                         Button::new("import")

@@ -194,3 +194,5 @@ edit.delete_rows: { en: "Delete %{count} rows", es: "Eliminar %{count} filas", c
 cell.copy_row: { en: Copy row as, es: Copiar fila como, ca: Copiar la fila com a, fr: Copier la ligne en }
 cell.copy_rows_n: { en: "Copy %{count} rows as", es: "Copiar %{count} filas como", ca: "Copiar %{count} files com a", fr: "Copier %{count} lignes en" }
 data.rows_copied: { en: "%{count} rows copied", es: "%{count} filas copiadas", ca: "%{count} files copiades", fr: "%{count} lignes copiées" }
+edit.duplicate_row: { en: Duplicate row, es: Duplicar fila, ca: Duplicar la fila, fr: Dupliquer la ligne }
+data.duplicate_row: { en: Duplicate row, es: Duplicar fila, ca: Duplicar la fila, fr: Dupliquer la ligne }

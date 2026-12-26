@@ -480,7 +480,8 @@ fn manage_data_structure_and_server(cx: &mut TestAppContext) {
     wait(cx, "the rows", |cx| rows(cx, 3));
 
     // Insert a row through the form.
-    let form = cx.update(|window, cx| data.update(cx, |this, cx| this.insert_form(window, cx)));
+    let form =
+        cx.update(|window, cx| data.update(cx, |this, cx| this.open_insert(window, cx).unwrap()));
     cx.update(|window, cx| {
         form.update(cx, |form, cx| {
             form.type_into("id", "4", window, cx);
@@ -1086,6 +1087,27 @@ fn delete_the_rows_marked_with_the_keyboard_and_a_click(cx: &mut TestAppContext)
         })
     };
 
+    // A copy of a row starts as that row, and a new one is added by the form.
+    let form = cx.update(|window, cx| {
+        data.update(cx, |this, cx| this.duplicate_row(1, window, cx).unwrap())
+    });
+    cx.update(|window, cx| {
+        form.update(cx, |form, cx| {
+            // `id` is the key, which a copy must not repeat, so it is typed.
+            form.type_into("id", "4", window, cx);
+            form.submit(cx);
+        })
+    });
+    wait(cx, "the copy", |cx| {
+        cx.read(|cx| {
+            let data = data.read(cx);
+            !data.loading && data.grid.read(cx).delegate().data.rows.len() == 4
+        })
+    });
+    let copy = cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows[3].clone());
+    assert_eq!(copy, [Value::text("4"), Value::text("bo")]);
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+
     // Ctrl and click marks the first row and the third; the menu then speaks of both.
     let ctrl = Modifiers {
         control: true,
@@ -1151,7 +1173,7 @@ fn delete_the_rows_marked_with_the_keyboard_and_a_click(cx: &mut TestAppContext)
     wait(cx, "the rows to go", |cx| {
         cx.read(|cx| {
             let data = data.read(cx);
-            !data.loading && data.grid.read(cx).delegate().data.rows.len() == 1
+            !data.loading && data.grid.read(cx).delegate().data.rows.len() == 2
         })
     });
     assert!(marked(cx).is_empty());

@@ -30,6 +30,8 @@ pub enum CellAction {
     Edit,
     Paste,
     Set(CellValue),
+    /// Opens the form to add a row that starts as a copy of this one.
+    DuplicateRow,
     DeleteRow,
     /// Copies the rows the action is for, written in a format.
     CopyRows(RowFormat),
@@ -247,7 +249,9 @@ fn cell_menu(
     } else {
         tr("edit.delete_row")
     };
-    menu.separator().item(item(delete, CellAction::DeleteRow))
+    menu.separator()
+        .item(item(tr("edit.duplicate_row"), CellAction::DuplicateRow))
+        .item(item(delete, CellAction::DeleteRow))
 }
 
 fn display(value: &Value) -> Option<SharedString> {
