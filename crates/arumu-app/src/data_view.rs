@@ -16,9 +16,11 @@ use gpui::{
     IntoElement, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
     StatefulInteractiveElement as _, Styled as _, Subscription, WeakEntity, Window, div, px,
 };
+use gpui_component::Selectable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::table::{TableEvent, TableState};
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
@@ -33,6 +35,8 @@ use crate::ui::{notify_error, striped_table};
 use crate::{EditSelected, Find, backend, tr};
 
 const PAGE_SIZE: u64 = 500;
+/// The intervals the rows can be reloaded at, in seconds; zero is never.
+const AUTO_REFRESH_SECONDS: [u64; 5] = [0, 5, 10, 30, 60];
 
 /// Values that a column of this type is often set to.
 fn quick_values(column_type: &str, syntax: Syntax) -> Vec<(SharedString, CellValue)> {
@@ -126,6 +130,9 @@ pub struct DataView {
     /// The box to look for text in the rows on view, when open.
     pub(crate) find: Entity<InputState>,
     pub(crate) find_open: bool,
+    /// Seconds between reloads of the rows; zero for never.
+    pub(crate) auto_seconds: u64,
+    auto_refresh: Option<gpui::Task<()>>,
     /// The cells found, and which one the search is on.
     pub(crate) matches: Vec<(usize, usize)>,
     pub(crate) at_match: usize,
@@ -236,6 +243,8 @@ impl DataView {
             edit_subscription: None,
             find,
             find_open: false,
+            auto_seconds: 0,
+            auto_refresh: None,
             matches: Vec::new(),
             at_match: 0,
             _subscriptions: subscriptions,
@@ -349,6 +358,36 @@ impl DataView {
             }
             _ => cx.propagate(),
         }
+    }
+
+    /// Reloads the rows every `seconds`, or stops doing so for zero.
+    pub(crate) fn set_auto_refresh(
+        &mut self,
+        seconds: u64,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.auto_seconds = seconds;
+        self.auto_refresh = (seconds > 0).then(|| {
+            cx.spawn_in(window, async move |this, cx| {
+                loop {
+                    cx.background_executor()
+                        .timer(std::time::Duration::from_secs(seconds))
+                        .await;
+                    let alive = this.update_in(cx, |this, window, cx| {
+                        // Not under the hands of someone who is typing in a cell.
+                        let typing = this.grid.read(cx).delegate().editor.is_some();
+                        if !typing && !this.loading {
+                            this.load(window, cx);
+                        }
+                    });
+                    if alive.is_err() {
+                        break;
+                    }
+                }
+            })
+        });
+        cx.notify();
     }
 
     pub(crate) fn load(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1349,7 +1388,37 @@ impl Render for DataView {
                             .icon(KitIcon::RefreshCw)
                             .label(tr("data.refresh"))
                             .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
-                    ),
+                    )
+                    .child({
+                        let view = cx.entity();
+                        let current = self.auto_seconds;
+                        Button::new("auto-refresh")
+                            .icon(KitIcon::Timer)
+                            .tooltip(tr("data.auto_refresh"))
+                            .selected(current > 0)
+                            .dropdown_menu(move |menu, _, _| {
+                                AUTO_REFRESH_SECONDS.iter().fold(menu, |menu, &seconds| {
+                                    let view = view.clone();
+                                    let label = match seconds {
+                                        0 => tr("data.auto_off").to_string(),
+                                        s if s < 60 => format!("{s} s"),
+                                        s => format!("{} min", s / 60),
+                                    };
+                                    menu.item(
+                                        PopupMenuItem::new(label)
+                                            .checked(seconds == current)
+                                            .on_click(move |_, window, cx| {
+                                                let view = view.clone();
+                                                window.defer(cx, move |window, cx| {
+                                                    view.update(cx, |this, cx| {
+                                                        this.set_auto_refresh(seconds, window, cx)
+                                                    });
+                                                });
+                                            }),
+                                    )
+                                })
+                            })
+                    }),
             )
             .child(div().px_2().pb_2().child(self.filters.clone()))
             .children(self.find_open.then(|| {

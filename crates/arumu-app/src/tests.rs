@@ -1192,6 +1192,27 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.close_all_dialogs(cx));
 
+    // With the rows set to reload by themselves, a row written elsewhere turns up; stopped, not.
+    cx.update(|window, cx| data.update(cx, |this, cx| this.set_auto_refresh(5, window, cx)));
+    execute(
+        cx,
+        &driver,
+        vec!["INSERT INTO notes VALUES (2, 'later')".into()],
+    );
+    cx.executor().advance_clock(Duration::from_secs(6));
+    wait(cx, "the rows to reload", |cx| {
+        cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len() == 2)
+    });
+    cx.update(|window, cx| data.update(cx, |this, cx| this.set_auto_refresh(0, window, cx)));
+    execute(cx, &driver, vec!["DELETE FROM notes WHERE id = 2".into()]);
+    cx.executor().advance_clock(Duration::from_secs(30));
+    cx.run_until_parked();
+    cx.read(|cx| assert_eq!(data.read(cx).grid.read(cx).delegate().data.rows.len(), 2));
+    cx.update(|window, cx| data.update(cx, |this, cx| this.load(window, cx)));
+    wait(cx, "the rows to go back", |cx| {
+        cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len() == 1)
+    });
+
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| this.activate(View::Structure, window, cx))
     });

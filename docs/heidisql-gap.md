@@ -50,7 +50,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] C10. Export grid rows (selected or all) to more formats: Excel (xlsx), HTML, XML, JSON, Markdown, LaTeX, PHP array, Wiki
 - [ ] C11. Export the result of a query tab (same formats)
 - [ ] C12. Post or cancel edits in a batch
-- [ ] C13. Row count of the whole table (exact), refresh interval
+- [x] C13. Row count is exact (count(*)); the rows can reload every 5, 10, 30 or 60 s
 - [x] C14. Sort by several columns (Ctrl or Shift on a column head adds it; a third click takes it out)
 - (skip) C15. Show the SQL that loaded the data: the statement log already shows it
 
