@@ -4,6 +4,7 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
+use crate::sql::{Syntax, objects};
 use crate::{Dialect, Result, Rows, Value};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,6 +25,15 @@ pub struct ColumnInfo {
 }
 
 /// Column types of one family, as an engine offers them.
+/// A collation, and the character set it belongs to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Collation {
+    pub charset: String,
+    pub name: String,
+    /// What its character set uses when none is named.
+    pub is_default: bool,
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct TypeFamily {
     pub name: &'static str,
@@ -209,6 +219,25 @@ pub trait Admin: Dialect + Send + Sync {
     /// Whether integer and real columns can be `unsigned`.
     fn supports_unsigned(&self) -> bool {
         false
+    }
+    /// Whether databases can be created and dropped: not so in a SQLite file.
+    fn can_manage_databases(&self) -> bool {
+        self.syntax() != Syntax::Sqlite
+    }
+    /// The collations of the server, for choosing one. Empty where there is nothing to choose.
+    async fn collations(&self) -> Result<Vec<Collation>> {
+        Ok(Vec::new())
+    }
+    fn create_database_sql(
+        &self,
+        name: &str,
+        charset: Option<&str>,
+        collation: Option<&str>,
+    ) -> Result<String> {
+        objects::create_database(self, name, charset, collation)
+    }
+    fn drop_database_sql(&self, name: &str) -> Result<String> {
+        objects::drop_database(self, name)
     }
     /// Returns what the server answered, one line per message.
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>>;

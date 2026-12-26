@@ -1,5 +1,6 @@
 mod dml;
 mod filter;
+pub mod objects;
 mod statements;
 
 pub use dml::{BuiltStatement, build_row_edit};

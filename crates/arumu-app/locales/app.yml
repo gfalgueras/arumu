@@ -175,3 +175,8 @@ tree.open_structure: { en: Open structure, es: Abrir estructura, ca: Obrir estru
 tree.copy_name: { en: Copy name, es: Copiar nombre, ca: Copiar el nom, fr: Copier le nom }
 tree.copy_create: { en: Copy CREATE statement, es: Copiar sentencia CREATE, ca: Copiar la sentència CREATE, fr: Copier l'instruction CREATE }
 tree.copied: { en: Copied to the clipboard, es: Copiado al portapapeles, ca: Copiat al porta-retalls, fr: Copié dans le presse-papiers }
+tree.create_database: { en: New database…, es: Nueva base de datos…, ca: Nova base de dades…, fr: Nouvelle base de données… }
+tree.drop_database: { en: Drop database, es: Eliminar base de datos, ca: Eliminar la base de dades, fr: Supprimer la base de données }
+tree.drop: { en: Drop, es: Eliminar, ca: Eliminar, fr: Supprimer }
+tree.done: { en: Done, es: Hecho, ca: Fet, fr: Fait }
+db.collation: { en: Collation, es: Cotejamiento, ca: Cotejament, fr: Interclassement }

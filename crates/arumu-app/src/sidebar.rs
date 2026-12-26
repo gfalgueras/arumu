@@ -184,6 +184,14 @@ impl Workspace {
         );
         let workspace = cx.weak_entity();
         let menu_node = node.clone();
+        let manage = match &node {
+            Node::Connection { name, .. } => name,
+            Node::Database { connection, .. } | Node::Table { connection, .. } => connection,
+        };
+        let manage = self
+            .sessions
+            .get(manage)
+            .is_some_and(|s| s.driver.can_manage_databases());
         let row = h_flex()
             .id(index)
             .relative()
@@ -386,7 +394,9 @@ impl Workspace {
                     }))
             }
         };
-        element.context_menu(move |menu, _, _| crate::tree_menu::menu(&workspace, &menu_node, menu))
+        element.context_menu(move |menu, _, _| {
+            crate::tree_menu::menu(&workspace, &menu_node, manage, menu)
+        })
     }
 
     pub(crate) fn render_sidebar(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {

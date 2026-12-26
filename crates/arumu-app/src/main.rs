@@ -12,6 +12,7 @@ mod grid;
 mod history_panel;
 mod import_dialog;
 mod look;
+mod object_forms;
 mod panels;
 mod query_tabs;
 mod query_view;

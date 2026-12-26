@@ -8,8 +8,8 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 
 - [x] A1. Right-click menu on the tree (connection, database, table), the base for the rest
 - [x] A2. Copy name and Copy CREATE statement of a table
-- [ ] A3. Create database (name, character set, collation)
-- [ ] A4. Drop database
+- [x] A3. Create database (name, character set, collation)
+- [x] A4. Drop database
 - [ ] A5. Alter database (character set, collation)
 - [ ] A6. Drop table(s), with confirmation
 - [ ] A7. Truncate table (HeidiSQL: "Empty table")

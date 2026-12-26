@@ -21,14 +21,18 @@ use crate::ui::choices;
 
 pub struct Submitted(pub Vec<SchemaChange>);
 
-type Choice = Entity<SelectState<SearchableVec<SharedString>>>;
+pub(crate) type Choice = Entity<SelectState<SearchableVec<SharedString>>>;
 
-fn input<T: 'static>(value: &str, window: &mut Window, cx: &mut Context<T>) -> Entity<InputState> {
+pub(crate) fn input<T: 'static>(
+    value: &str,
+    window: &mut Window,
+    cx: &mut Context<T>,
+) -> Entity<InputState> {
     let value = value.to_owned();
     cx.new(|cx| InputState::new(window, cx).default_value(value))
 }
 
-fn choice<T: 'static>(
+pub(crate) fn choice<T: 'static>(
     options: Vec<SharedString>,
     selected: usize,
     window: &mut Window,
@@ -38,18 +42,21 @@ fn choice<T: 'static>(
     cx.new(|cx| SelectState::new(options, Some(IndexPath::new(selected)), window, cx))
 }
 
-fn selected<T: 'static>(choice: &Choice, cx: &Context<T>) -> usize {
+pub(crate) fn selected<T: 'static>(choice: &Choice, cx: &Context<T>) -> usize {
     choice.read(cx).selected_index(cx).map_or(0, |i| i.row)
 }
 
-fn field(label: &str, control: impl IntoElement) -> gpui::Div {
+pub(crate) fn field(label: &str, control: impl IntoElement) -> gpui::Div {
     v_flex()
         .gap_1()
         .child(div().text_sm().child(tr(label)))
         .child(control)
 }
 
-fn save_button<T: 'static>(cx: &mut Context<T>, submit: fn(&mut T, &mut Context<T>)) -> gpui::Div {
+pub(crate) fn save_button<T: 'static>(
+    cx: &mut Context<T>,
+    submit: fn(&mut T, &mut Context<T>),
+) -> gpui::Div {
     h_flex().justify_end().child(
         Button::new("save-change")
             .primary()

@@ -894,6 +894,63 @@ impl Render for Striped {
 
 /// The stripes reach the bottom without waiting for an unrelated redraw.
 #[gpui::test]
+fn create_and_drop_databases_from_the_tree(cx: &mut TestAppContext) {
+    let Some(app) = start(cx, "arumu_ui_databases") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let name = app.name.clone();
+    let created = "arumu_ui_created";
+    execute(
+        cx,
+        &app.driver,
+        vec![format!("DROP DATABASE IF EXISTS {created}")],
+    );
+
+    // The form names the database, and the tree then lists it.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.create_database(&name, window, cx))
+    });
+    wait(cx, "the form", |cx| {
+        cx.read(|cx| workspace.read(cx).new_database.is_some())
+    });
+    let form = cx.read(|cx| workspace.read(cx).new_database.clone().unwrap());
+    cx.update(|window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_name(created, window, cx);
+            form.submit(cx);
+        })
+    });
+    wait(cx, "the new database", |cx| {
+        cx.read(|cx| {
+            workspace.read(cx).sessions[&name]
+                .databases
+                .iter()
+                .any(|d| d == created)
+        })
+    });
+
+    // Dropping asks first, and then the database is gone from the tree.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.drop_database(&name, created, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    let accept = cx.debug_bounds("accept").expect("the question is asked");
+    cx.simulate_click(accept.center(), Modifiers::default());
+    wait(cx, "the database to go", |cx| {
+        cx.read(|cx| {
+            !workspace.read(cx).sessions[&name]
+                .databases
+                .iter()
+                .any(|d| d == created)
+        })
+    });
+    app.finish();
+}
+
+#[gpui::test]
 fn stripes_fill_a_new_table(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
     let (view, cx) = cx.add_window_view(|window, cx| {

@@ -8,7 +8,7 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row};
 
 use super::{MySqlDriver, optional_string, string, to_rows};
-use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TypeFamily};
+use crate::admin::{Cancellation, Collation, FOREIGN_KEY_RULES, TypeFamily};
 use crate::{
     Admin, CancelHandle, ColumnInfo, Dialect, Error, ForeignKey, IndexInfo, IndexKind, Position,
     Result, Rows, SchemaChange, Value, log,
@@ -517,6 +517,28 @@ impl Admin for MySqlDriver {
 
     fn supports_unsigned(&self) -> bool {
         true
+    }
+
+    async fn collations(&self) -> Result<Vec<Collation>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .query(
+                "SELECT CHARACTER_SET_NAME, COLLATION_NAME, IS_DEFAULT \
+                 FROM information_schema.COLLATIONS ORDER BY CHARACTER_SET_NAME, COLLATION_NAME",
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| {
+                let mut v = r.unwrap().into_iter();
+                Collation {
+                    charset: string(&mut v),
+                    name: string(&mut v),
+                    is_default: string(&mut v).eq_ignore_ascii_case("yes"),
+                }
+            })
+            .collect())
     }
 
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>> {

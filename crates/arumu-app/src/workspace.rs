@@ -105,6 +105,8 @@ pub struct Workspace {
     /// The connection form last opened.
     pub(crate) form: Option<Entity<ConnectionForm>>,
     form_subscription: Option<Subscription>,
+    /// The form to create a database last opened.
+    pub(crate) new_database: Option<Entity<crate::object_forms::DatabaseForm>>,
     settings_subscription: Option<Subscription>,
 }
 
@@ -219,6 +221,7 @@ impl Workspace {
             error,
             form: None,
             form_subscription: None,
+            new_database: None,
             settings_subscription: None,
         };
         this.rebuild(cx);

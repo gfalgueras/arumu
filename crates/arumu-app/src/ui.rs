@@ -78,13 +78,15 @@ pub fn confirm(
                             .on_click(|_, window, cx| window.close_dialog(cx)),
                     )
                     .child(
-                        Button::new("accept")
-                            .primary()
-                            .label(accept.clone())
-                            .on_click(move |_, window, cx| {
-                                window.close_dialog(cx);
-                                action(window, cx);
-                            }),
+                        div().debug_selector(|| "accept".into()).child(
+                            Button::new("accept")
+                                .primary()
+                                .label(accept.clone())
+                                .on_click(move |_, window, cx| {
+                                    window.close_dialog(cx);
+                                    action(window, cx);
+                                }),
+                        ),
                     ),
             ),
         )

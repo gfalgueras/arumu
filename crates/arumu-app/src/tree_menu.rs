@@ -1,12 +1,14 @@
 //! The right-click menu of the tree, and what its entries do.
 
-use gpui::{ClipboardItem, Context, WeakEntity, Window};
+use arumu_core::CancelHandle;
+use gpui::{AppContext as _, ClipboardItem, Context, ParentElement as _, WeakEntity, Window, px};
 use gpui_component::WindowExt as _;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 
+use crate::object_forms::{DatabaseForm, Run};
 use crate::sidebar::Node;
-use crate::ui::notify_error;
+use crate::ui::{confirm, notify_error};
 use crate::workspace::{View, Workspace};
 use crate::{backend, tr};
 
@@ -21,6 +23,8 @@ pub(crate) enum TreeAction {
     OpenStructure,
     CopyName,
     CopyCreate,
+    CreateDatabase,
+    DropDatabase,
 }
 
 impl TreeAction {
@@ -34,20 +38,32 @@ impl TreeAction {
             TreeAction::OpenStructure => "tree.open_structure",
             TreeAction::CopyName => "tree.copy_name",
             TreeAction::CopyCreate => "tree.copy_create",
+            TreeAction::CreateDatabase => "tree.create_database",
+            TreeAction::DropDatabase => "tree.drop_database",
         })
     }
 }
 
-/// The entries of a line, in groups that the menu separates.
-pub(crate) fn actions(node: &Node) -> Vec<Vec<TreeAction>> {
+/// The entries of a line, in groups that the menu separates. `manage` is whether the engine
+/// lets databases be created and dropped.
+pub(crate) fn actions(node: &Node, manage: bool) -> Vec<Vec<TreeAction>> {
     use TreeAction::*;
     match node {
         Node::Connection { connected, .. } => vec![
             vec![if *connected { Disconnect } else { Connect }],
             vec![Edit],
             if *connected { vec![Refresh] } else { vec![] },
+            if *connected && manage {
+                vec![CreateDatabase]
+            } else {
+                vec![]
+            },
         ],
-        Node::Database { .. } => vec![vec![Refresh], vec![CopyName]],
+        Node::Database { .. } => vec![
+            vec![Refresh],
+            vec![CopyName],
+            if manage { vec![DropDatabase] } else { vec![] },
+        ],
         Node::Table { .. } => vec![
             vec![OpenData, OpenStructure],
             vec![CopyName, CopyCreate],
@@ -62,9 +78,10 @@ pub(crate) fn actions(node: &Node) -> Vec<Vec<TreeAction>> {
 pub(crate) fn menu(
     workspace: &WeakEntity<Workspace>,
     node: &Node,
+    manage: bool,
     mut menu: PopupMenu,
 ) -> PopupMenu {
-    for (index, group) in actions(node).into_iter().enumerate() {
+    for (index, group) in actions(node, manage).into_iter().enumerate() {
         if index > 0 {
             menu = menu.separator();
         }
@@ -133,6 +150,15 @@ impl Workspace {
                 };
                 self.activate(view, window, cx);
             }
+            (TreeAction::CreateDatabase, Node::Connection { name, .. }) => {
+                self.create_database(name, window, cx)
+            }
+            (
+                TreeAction::DropDatabase,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.drop_database(connection, name, window, cx),
             (TreeAction::CopyName, Node::Database { name, .. }) => {
                 self.copy(name.clone(), window, cx)
             }
@@ -170,6 +196,146 @@ impl Workspace {
         }
     }
 
+    /// Asks for the name of a new database and creates it.
+    pub(crate) fn create_database(
+        &mut self,
+        connection: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let (driver, connection) = (session.driver.clone(), connection.to_owned());
+        let listed = driver.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            // Without the list the form still works, with the server's default.
+            let collations = backend::run(async move { listed.collations().await })
+                .await
+                .unwrap_or_default();
+            let _ = this.update_in(cx, |this, window, cx| {
+                let form = cx.new(|cx| DatabaseForm::new(driver, collations, window, cx));
+                cx.subscribe_in(
+                    &form,
+                    window,
+                    move |this, _, run: &Run, window, cx| match &run.0 {
+                        Ok(statements) => {
+                            window.close_dialog(cx);
+                            this.run_script(&connection, None, statements.clone(), window, cx);
+                        }
+                        Err(error) => notify_error(window, cx, error.to_string()),
+                    },
+                )
+                .detach();
+                this.new_database = Some(form.clone());
+                window.open_dialog(cx, move |dialog, _, _| {
+                    dialog
+                        .title(tr("tree.create_database"))
+                        .w(px(480.))
+                        .child(form.clone())
+                });
+            });
+        })
+        .detach();
+    }
+
+    /// Asks, showing the statement, and drops a database.
+    pub(crate) fn drop_database(
+        &mut self,
+        connection: &str,
+        database: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let sql = match session.driver.drop_database_sql(database) {
+            Ok(sql) => sql,
+            Err(error) => return notify_error(window, cx, error),
+        };
+        let (workspace, connection) = (cx.weak_entity(), connection.to_owned());
+        let database = database.to_owned();
+        let statement = sql.clone();
+        confirm(
+            window,
+            cx,
+            tr("tree.drop_database"),
+            Some(sql.into()),
+            tr("tree.drop"),
+            move |window, cx| {
+                let _ = workspace.update(cx, |this, cx| {
+                    this.forget_database(&connection, &database, cx);
+                    this.run_script(&connection, None, vec![statement.clone()], window, cx)
+                });
+            },
+        );
+    }
+
+    /// Stops showing what belongs to a database that is going away.
+    fn forget_database(&mut self, connection: &str, database: &str, cx: &mut Context<Self>) {
+        let Some(session) = self.sessions.get_mut(connection) else {
+            return;
+        };
+        session.expanded.remove(database);
+        session.tables.remove(database);
+        let driver = session.driver.clone();
+        if self
+            .selected
+            .as_ref()
+            .is_some_and(|s| s.0 == connection && s.1 == database)
+        {
+            self.data.update(cx, |data, cx| data.close(&driver, cx));
+            self.structure
+                .update(cx, |view, cx| view.close(&driver, cx));
+            self.selected = None;
+        }
+        if self
+            .target
+            .as_ref()
+            .is_some_and(|t| t.connection == connection && t.database.as_deref() == Some(database))
+        {
+            self.target = None;
+            self.schema.borrow_mut().clear();
+        }
+    }
+
+    /// Runs statements on a connection, then reads the tree again whatever came of it, as some
+    /// may have run. A mistake is shown and the rest of the script is not run.
+    pub(crate) fn run_script(
+        &mut self,
+        connection: &str,
+        database: Option<String>,
+        statements: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let driver = session.driver.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend::run(async move {
+                let runs = driver
+                    .execute(database.as_deref(), &statements, &CancelHandle::default())
+                    .await?;
+                match runs.into_iter().find_map(|run| run.outcome.err()) {
+                    Some(error) => Err(error),
+                    None => Ok(()),
+                }
+            })
+            .await;
+            let _ = this.update_in(cx, |this, window, cx| {
+                match result {
+                    Ok(()) => window.push_notification(Notification::success(tr("tree.done")), cx),
+                    Err(error) => notify_error(window, cx, error),
+                }
+                this.refresh_tree(window, cx);
+            });
+        })
+        .detach();
+    }
+
     /// Puts text on the clipboard and says so.
     pub(crate) fn copy(&mut self, text: String, window: &mut Window, cx: &mut Context<Self>) {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
@@ -189,7 +355,7 @@ mod tests {
             name: "t".into(),
             size: 0,
         };
-        let all: Vec<TreeAction> = actions(&table).into_iter().flatten().collect();
+        let all: Vec<TreeAction> = actions(&table, true).into_iter().flatten().collect();
         assert!(all.contains(&TreeAction::CopyCreate));
         assert!(all.contains(&TreeAction::OpenStructure));
 
@@ -198,16 +364,21 @@ mod tests {
             name: "d".into(),
             expanded: false,
         };
-        let all: Vec<TreeAction> = actions(&database).into_iter().flatten().collect();
+        let all: Vec<TreeAction> = actions(&database, true).into_iter().flatten().collect();
         assert!(!all.contains(&TreeAction::CopyCreate));
+        assert!(all.contains(&TreeAction::DropDatabase));
+        // Not where the engine has no databases to drop.
+        let all: Vec<TreeAction> = actions(&database, false).into_iter().flatten().collect();
+        assert!(!all.contains(&TreeAction::DropDatabase));
 
         // A connection that is not open can be opened, not closed or refreshed.
         let closed = Node::Connection {
             name: "c".into(),
             connected: false,
         };
-        let all: Vec<TreeAction> = actions(&closed).into_iter().flatten().collect();
+        let all: Vec<TreeAction> = actions(&closed, true).into_iter().flatten().collect();
         assert!(all.contains(&TreeAction::Connect));
+        assert!(!all.contains(&TreeAction::CreateDatabase));
         assert!(!all.contains(&TreeAction::Disconnect));
         assert!(!all.contains(&TreeAction::Refresh));
     }
