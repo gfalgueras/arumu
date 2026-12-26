@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use arumu_core::format::Output;
 use arumu_core::format::RowFormat;
 use arumu_core::sql::Syntax;
 use arumu_core::transfer::{self, ExportFormat};
@@ -35,39 +36,6 @@ use crate::row_form::{NewRow, RowForm};
 use crate::structure_forms::choice;
 use crate::ui::{notify_error, striped_table};
 use crate::{EditSelected, Find, backend, tr};
-
-/// What an export is written as.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum Output {
-    Text(RowFormat),
-    /// An Excel workbook.
-    Xlsx,
-}
-
-impl Output {
-    /// Every choice, in the order the list shows them.
-    fn all() -> Vec<Output> {
-        RowFormat::ALL
-            .into_iter()
-            .map(Output::Text)
-            .chain([Output::Xlsx])
-            .collect()
-    }
-
-    fn label(self) -> &'static str {
-        match self {
-            Output::Text(format) => format.label(),
-            Output::Xlsx => "Excel (xlsx)",
-        }
-    }
-
-    fn extension(self) -> &'static str {
-        match self {
-            Output::Text(format) => format.extension(),
-            Output::Xlsx => "xlsx",
-        }
-    }
-}
 
 /// Which rows an export takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1425,23 +1393,8 @@ impl DataView {
                     }
                 };
                 let borrowed: Vec<&[Value]> = rows.iter().map(Vec::as_slice).collect();
-                match format {
-                    Output::Text(format) => {
-                        let text = arumu_core::format::format_rows(
-                            &*driver,
-                            format,
-                            &table,
-                            &data.columns,
-                            &numeric,
-                            &borrowed,
-                        );
-                        std::fs::write(&path, text)?;
-                    }
-                    Output::Xlsx => std::fs::write(
-                        &path,
-                        arumu_core::xlsx::workbook(&data.columns, &numeric, &borrowed)?,
-                    )?,
-                }
+                let bytes = format.render(&*driver, &table, &data.columns, &numeric, &borrowed)?;
+                std::fs::write(&path, bytes)?;
                 Ok(rows.len() as u64)
             })
             .await;

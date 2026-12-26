@@ -722,6 +722,25 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
             .collect();
         assert_eq!(row, ["42", "it's", ":n"]);
     });
+    // The result is written to a file in a format, with the numbers bare in JSON.
+    {
+        use arumu_core::format::{Output, RowFormat};
+        let path = std::env::temp_dir().join(format!("arumu-result-{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        cx.update(|window, cx| {
+            query.update(cx, |this, cx| {
+                this.write_result(Output::Text(RowFormat::Json), path.clone(), window, cx)
+            })
+        });
+        wait(cx, "the result file", |_| path.exists());
+        cx.run_until_parked();
+        let json = std::fs::read_to_string(&path).unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(
+            json.contains("42") && !json.contains("\"42\"") && json.contains("it's"),
+            "{json}"
+        );
+    }
     cx.update(|window, cx| {
         query.update(cx, |this, cx| {
             this.editor
@@ -1194,8 +1213,8 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
 
     // Rows are written in the other formats: the page, the marked rows and every row.
     {
-        use crate::data_view::{Output, Scope};
-        use arumu_core::format::RowFormat;
+        use crate::data_view::Scope;
+        use arumu_core::format::{Output, RowFormat};
         execute(
             cx,
             &driver,

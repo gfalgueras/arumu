@@ -30,11 +30,15 @@ use gpui_kit_assets::IconName as KitIcon;
 
 use crate::completion::{Schema, SqlCompletions};
 use crate::grid::Grid;
+use crate::structure_forms::choice;
 use crate::ui::{notify_error, striped_table};
 use crate::{
     DuplicateLine, FormatSql, MoveLineDown, MoveLineUp, RunAll, RunStatement, SelectNextOccurrence,
     ToggleComment, ZoomIn, ZoomOut, ZoomReset, backend, tr,
 };
+use arumu_core::format::Output;
+use gpui_component::Sizable as _;
+use gpui_component::select::Select;
 
 /// Where queries run; follows the sidebar selection and is shared by all tabs.
 #[derive(Clone)]
@@ -323,6 +327,95 @@ impl QueryView {
             editor.set_show_whitespaces(show, window, cx)
         });
         cx.notify();
+    }
+
+    /// Asks for a format, then where, then writes the result shown.
+    fn choose_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let view = cx.weak_entity();
+        let formats = choice(
+            Output::all()
+                .into_iter()
+                .map(|o| SharedString::from(o.label()))
+                .collect(),
+            0,
+            window,
+            cx,
+        );
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (view, formats) = (view.clone(), formats.clone());
+            dialog.title(tr("data.export")).w(px(380.)).child(
+                v_flex().gap_3().child(Select::new(&formats)).child(
+                    h_flex().justify_end().child(
+                        Button::new("export-result-go")
+                            .primary()
+                            .label(tr("data.export"))
+                            .on_click(move |_, window, cx| {
+                                let at = formats.read(cx).selected_index(cx).map_or(0, |i| i.row);
+                                let all = Output::all();
+                                let output = all[at.min(all.len() - 1)];
+                                window.close_dialog(cx);
+                                let _ = view
+                                    .update(cx, |this, cx| this.export_result(output, window, cx));
+                            }),
+                    ),
+                ),
+            )
+        });
+    }
+
+    /// Asks where to write the result shown, then writes it.
+    pub(crate) fn export_result(
+        &mut self,
+        output: Output,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let home = std::env::home_dir().unwrap_or_default();
+        let name = format!("result.{}", output.extension());
+        let path = cx.prompt_for_new_path(&home, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.write_result(output, path, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Writes the result shown to `path`.
+    pub(crate) fn write_result(
+        &mut self,
+        output: Output,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (Some(grid), Some(target)) = (self.results.get(self.active), self.target.clone())
+        else {
+            return;
+        };
+        let data = grid.read(cx).delegate().data.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend::run(async move {
+                let numeric = arumu_core::format::guess_numeric(&data.columns, &data.rows);
+                let rows: Vec<&[arumu_core::Value]> = data.rows.iter().map(Vec::as_slice).collect();
+                let bytes =
+                    output.render(&*target.driver, "result", &data.columns, &numeric, &rows)?;
+                std::fs::write(&path, bytes)?;
+                Ok(data.rows.len() as u64)
+            })
+            .await;
+            let _ = this.update_in(cx, |_, window, cx| match result {
+                Ok(count) => {
+                    let message = rust_i18n::t!("data.exported", count = count).to_string();
+                    window.push_notification(Notification::success(message), cx);
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// Applies a change of the editor text that `edit` describes.
@@ -635,7 +728,16 @@ impl Render for QueryView {
                     .flex_wrap()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .children(status.into_iter().map(|s| div().child(s))),
+                    .children(status.into_iter().map(|s| div().child(s)))
+                    .children((!self.results.is_empty()).then(|| {
+                        Button::new("export-result")
+                            .xsmall()
+                            .icon(KitIcon::Download)
+                            .label(tr("data.export"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.choose_export(window, cx)),
+                            )
+                    })),
             )
             .children(tabs)
             .child(

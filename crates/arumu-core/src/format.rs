@@ -75,6 +75,78 @@ fn text(value: &Value) -> Option<String> {
 }
 
 /// Whether a column type holds numbers, so that JSON writes them as numbers.
+/// What rows are written as: one of the text formats, or an Excel workbook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Output {
+    Text(RowFormat),
+    Xlsx,
+}
+
+impl Output {
+    /// Every choice, in the order a list shows them.
+    pub fn all() -> Vec<Output> {
+        RowFormat::ALL
+            .into_iter()
+            .map(Output::Text)
+            .chain([Output::Xlsx])
+            .collect()
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Output::Text(format) => format.label(),
+            Output::Xlsx => "Excel (xlsx)",
+        }
+    }
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Output::Text(format) => format.extension(),
+            Output::Xlsx => "xlsx",
+        }
+    }
+
+    /// The bytes of a file holding `rows`.
+    pub fn render<D: Dialect + ?Sized>(
+        self,
+        dialect: &D,
+        table: &str,
+        columns: &[String],
+        numeric: &[bool],
+        rows: &[&[Value]],
+    ) -> crate::Result<Vec<u8>> {
+        match self {
+            Output::Text(format) => {
+                Ok(format_rows(dialect, format, table, columns, numeric, rows).into_bytes())
+            }
+            Output::Xlsx => crate::xlsx::workbook(columns, numeric, rows),
+        }
+    }
+}
+
+/// Which columns of a result hold only numbers, for the formats that write them bare. A column
+/// with nothing in it is not one.
+pub fn guess_numeric(columns: &[String], rows: &[Vec<Value>]) -> Vec<bool> {
+    (0..columns.len())
+        .map(|at| {
+            let mut seen = false;
+            for row in rows {
+                match row.get(at) {
+                    Some(Value::Text(text)) => {
+                        if !text.parse::<f64>().is_ok_and(f64::is_finite) {
+                            return false;
+                        }
+                        seen = true;
+                    }
+                    Some(Value::Null) | None => {}
+                    Some(Value::Binary(_)) => return false,
+                }
+            }
+            seen
+        })
+        .collect()
+}
+
 pub fn is_numeric(column_type: &str) -> bool {
     let lower = column_type.trim().to_lowercase();
     [
@@ -445,5 +517,27 @@ mod tests {
             is_numeric("int(11) unsigned") && is_numeric("DECIMAL(10,2)") && is_numeric("bigint")
         );
         assert!(!is_numeric("varchar(10)") && !is_numeric("interval") && !is_numeric("point"));
+    }
+
+    #[test]
+    fn guesses_which_result_columns_are_numbers() {
+        let columns = vec![
+            "a".to_owned(),
+            "b".to_owned(),
+            "c".to_owned(),
+            "d".to_owned(),
+        ];
+        let rows = vec![
+            vec![Value::text("1"), Value::text("1"), Value::Null, Value::Null],
+            vec![
+                Value::text("2.5"),
+                Value::text("x"),
+                Value::Null,
+                Value::text("7"),
+            ],
+        ];
+        // Only numbers; a word among them; nothing at all; a number and NULLs.
+        assert_eq!(guess_numeric(&columns, &rows), [true, false, false, true]);
+        assert_eq!(guess_numeric(&columns, &[]), [false; 4]);
     }
 }
