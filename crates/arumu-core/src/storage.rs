@@ -195,6 +195,14 @@ pub struct Settings {
     pub no_wrap: bool,
     /// New tabs show the spaces and tabs.
     pub show_whitespace: bool,
+    /// How many statements the log panel keeps; zero for the default.
+    pub log_size: u32,
+    /// Also write every statement to `queries.log`.
+    pub log_to_file: bool,
+    /// Ask before the window closes.
+    pub confirm_close: bool,
+    /// Do not reconnect to the servers that were open last time.
+    pub forget_session: bool,
     #[serde(flatten)]
     pub other: Map<String, Json>,
 }

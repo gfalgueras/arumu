@@ -45,6 +45,12 @@ pub fn language(settings: &Settings) -> &'static str {
         .unwrap_or("en")
 }
 
+/// The size of the log panel, and the file it is also written to, which is in `dir`.
+pub fn apply_log(settings: &Settings, dir: &std::path::Path) {
+    let file = settings.log_to_file.then(|| dir.join("queries.log"));
+    arumu_core::log::configure(settings.log_size as usize, file);
+}
+
 pub fn apply_language(settings: &Settings) {
     let language = language(settings);
     rust_i18n::set_locale(language);
@@ -174,6 +180,10 @@ pub struct SettingsDialog {
     indent_guides: bool,
     wrap: bool,
     whitespace: bool,
+    log_size: Entity<InputState>,
+    log_to_file: bool,
+    confirm_close: bool,
+    restore_session: bool,
     /// In the order of `configured`.
     hotkeys: [Entity<InputState>; 4],
     pub message: Option<SharedString>,
@@ -216,6 +226,10 @@ impl SettingsDialog {
         let editor_font = settings.editor_font.clone();
         let editor_font = cx.new(|cx| InputState::new(window, cx).default_value(editor_font));
         SettingsDialog {
+            log_size: number(settings.log_size, window, cx),
+            log_to_file: settings.log_to_file,
+            confirm_close: settings.confirm_close,
+            restore_session: !settings.forget_session,
             editor_font,
             editor_font_size: number(settings.editor_font_size, window, cx),
             tab_width: number(settings.tab_width, window, cx),
@@ -281,6 +295,10 @@ impl SettingsDialog {
         settings.hide_indent_guides = !self.indent_guides;
         settings.no_wrap = !self.wrap;
         settings.show_whitespace = self.whitespace;
+        settings.log_size = number(&self.log_size, 10..=100_000);
+        settings.log_to_file = self.log_to_file;
+        settings.confirm_close = self.confirm_close;
+        settings.forget_session = !self.restore_session;
         settings.hotkeys = Hotkeys {
             close_tab,
             execute_all,
@@ -375,6 +393,26 @@ impl Render for SettingsDialog {
                 "settings.bold_keys",
                 self.bold_keys,
                 |t, on| t.bold_keys = on,
+            ));
+        let general_toggles = v_flex()
+            .gap_1()
+            .child(toggle(
+                "log-to-file",
+                "settings.log_to_file",
+                self.log_to_file,
+                |t, on| t.log_to_file = on,
+            ))
+            .child(toggle(
+                "confirm-close",
+                "settings.confirm_close",
+                self.confirm_close,
+                |t, on| t.confirm_close = on,
+            ))
+            .child(toggle(
+                "restore-session",
+                "settings.restore_session",
+                self.restore_session,
+                |t, on| t.restore_session = on,
             ));
         let editor_toggles = v_flex()
             .gap_1()
@@ -476,6 +514,14 @@ impl Render for SettingsDialog {
                     .child(div().w_24().child(Input::new(&self.tab_width))),
             )
             .child(editor_toggles)
+            .child(section("settings.general"))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().text_sm().child(tr("settings.log_size")))
+                    .child(div().w_24().child(Input::new(&self.log_size))),
+            )
+            .child(general_toggles)
             .child(section("settings.hotkeys"))
             .children(hotkeys)
             .child(

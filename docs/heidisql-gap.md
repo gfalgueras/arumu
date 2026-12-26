@@ -107,8 +107,8 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] G2. Fonts of the editor (family and size) and the grid (size)
 - [x] G3. Grid options: row numbers, zebra rows, bold primary-key headers, grid font size
 - [x] G4. Editor options: tab width, hard tabs, line numbers, indent guides, wrapping and whitespace by default (auto indent and current-line highlight are the editor's own)
-- [ ] G5. Query log size and rotation to a file
-- [ ] G6. Confirm-on-close and "restore session" options
+- [x] G5. Size of the query log, and also writing it to queries.log, which rotates at 1 MiB
+- [x] G6. Ask before closing the window; do not reconnect to the servers that were open (close dialog is untested)
 
 ## Order
 

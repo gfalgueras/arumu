@@ -30,7 +30,7 @@ use crate::server_view::{ProcessesView, VariablesView};
 use crate::settings::{self, Saved, SettingsDialog};
 use crate::sidebar::{Node, NodeKey};
 use crate::structure_view::{Changed, StructureView};
-use crate::ui::notify_error;
+use crate::ui::{confirm, notify_error};
 use crate::{CloseTab, NewTab, Reload, ReopenTab, RunAll, RunStatement, backend, tr};
 
 const ENGINES: [&str; 4] = ["mysql", "mariadb", "postgres", "sqlite"];
@@ -128,6 +128,8 @@ pub struct Workspace {
     /// The form to rename or copy a table last opened.
     pub(crate) table_name: Option<Entity<crate::object_forms::TableNameForm>>,
     settings_subscription: Option<Subscription>,
+    /// The question about closing was answered yes.
+    close_confirmed: bool,
 }
 
 impl Workspace {
@@ -251,6 +253,7 @@ impl Workspace {
             maintenance: None,
             table_name: None,
             settings_subscription: None,
+            close_confirmed: false,
         };
         this.rebuild(cx);
         this.restore_tabs(window, cx);
@@ -258,9 +261,28 @@ impl Workspace {
         this.focus_active(window, cx);
         // Flush what the delayed save has not written yet.
         let view = cx.weak_entity();
-        window.on_window_should_close(cx, move |_, cx| {
-            let _ = view.update(cx, |this, cx| this.save_state(cx));
-            true
+        window.on_window_should_close(cx, move |window, cx| {
+            let Ok(ask) = view.update(cx, |this, cx| {
+                this.save_state(cx);
+                this.settings.confirm_close && !this.close_confirmed
+            }) else {
+                return true;
+            };
+            if ask {
+                let view = view.clone();
+                confirm(
+                    window,
+                    cx,
+                    tr("app.confirm_close"),
+                    None,
+                    tr("app.close"),
+                    move |window, cx| {
+                        let _ = view.update(cx, |this, _| this.close_confirmed = true);
+                        window.remove_window();
+                    },
+                );
+            }
+            !ask
         });
         let on_quit = cx.on_app_quit(|this, cx| {
             this.save_state(cx);
@@ -276,7 +298,12 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        for name in &session.active_server_names {
+        let remembered: &[String] = if self.settings.forget_session {
+            &[]
+        } else {
+            &session.active_server_names
+        };
+        for name in remembered {
             if self.connection(name).is_none() {
                 continue;
             }
@@ -293,7 +320,7 @@ impl Workspace {
         let on_start: Vec<String> = self
             .saved
             .iter()
-            .filter(|c| c.connects_on_start() && !session.active_server_names.contains(&c.name))
+            .filter(|c| c.connects_on_start() && !remembered.contains(&c.name))
             .map(|c| c.name.clone())
             .collect();
         for name in on_start {
@@ -838,6 +865,7 @@ impl Workspace {
         }
         settings::apply_language(&new);
         crate::display::set(&new);
+        settings::apply_log(&new, self.storage.dir());
         for tab in &self.tabs {
             tab.view
                 .update(cx, |view, cx| view.apply_options(window, cx));

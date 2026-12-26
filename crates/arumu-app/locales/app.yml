@@ -347,3 +347,10 @@ settings.line_numbers: { en: Line numbers, es: Números de línea, ca: Números 
 settings.indent_guides: { en: Indent guides, es: Guías de sangrado, ca: Guies de sagnat, fr: Guides d'indentation }
 settings.wrap: { en: Wrap long lines in new tabs, es: Ajustar líneas largas en pestañas nuevas, ca: Ajusta les línies llargues en pestanyes noves, fr: Retour à la ligne dans les nouveaux onglets }
 settings.whitespace: { en: Show spaces and tabs in new tabs, es: Mostrar espacios y tabs en pestañas nuevas, ca: Mostra espais i tabs en pestanyes noves, fr: Afficher espaces et tabulations dans les nouveaux onglets }
+app.confirm_close: { en: Close Arumu?, es: ¿Cerrar Arumu?, ca: Tancar Arumu?, fr: Fermer Arumu ? }
+app.close: { en: Close, es: Cerrar, ca: Tancar, fr: Fermer }
+settings.general: { en: General, es: General, ca: General, fr: Général }
+settings.log_size: { en: Statements kept in the log (empty for 500), es: "Sentencias que guarda el registro (vacío: 500)", ca: "Sentències que guarda el registre (buit: 500)", fr: "Requêtes gardées dans le journal (vide : 500)" }
+settings.log_to_file: { en: Also write the log to queries.log, es: Escribir también el registro en queries.log, ca: Escriu també el registre a queries.log, fr: Écrire aussi le journal dans queries.log }
+settings.confirm_close: { en: Ask before closing the window, es: Preguntar antes de cerrar la ventana, ca: Pregunta abans de tancar la finestra, fr: Demander avant de fermer la fenêtre }
+settings.restore_session: { en: Reconnect to the servers that were open, es: Reconectar con los servidores que estaban abiertos, ca: Reconnecta amb els servidors que eren oberts, fr: Se reconnecter aux serveurs qui étaient ouverts }

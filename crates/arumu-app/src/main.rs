@@ -82,6 +82,7 @@ fn main() {
             gpui_component::init(cx);
             settings::apply_language(&settings);
             display::set(&settings);
+            settings::apply_log(&settings, storage.dir());
             settings::install_theme(cx);
             settings::apply_theme(&settings.theme, None, cx);
             settings::bind_keys(None, &settings.hotkeys, cx);
