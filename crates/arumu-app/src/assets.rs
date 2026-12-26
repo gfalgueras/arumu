@@ -29,7 +29,8 @@ gpui_kit_assets::icon_assets!(
         WandSparkles,
         FolderOpen,
         Save,
-        Columns3
+        Columns3,
+        ChevronUp
     ]
 );
 
@@ -83,6 +84,7 @@ mod tests {
             "folder-open",
             "save",
             "columns-3",
+            "chevron-up",
             "plus",
             "refresh-cw",
             "settings",

@@ -18,7 +18,7 @@ use gpui::{
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::table::{TableEvent, TableState};
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
@@ -30,7 +30,7 @@ use crate::grid::{CellAction, CellEditor, Grid};
 use crate::import_dialog::{Import, ImportDialog};
 use crate::row_form::{NewRow, RowForm};
 use crate::ui::{notify_error, striped_table};
-use crate::{EditSelected, backend, tr};
+use crate::{EditSelected, Find, backend, tr};
 
 const PAGE_SIZE: u64 = 500;
 
@@ -123,6 +123,12 @@ pub struct DataView {
     form_subscription: Option<Subscription>,
     /// Listens to the input of the cell being edited.
     edit_subscription: Option<Subscription>,
+    /// The box to look for text in the rows on view, when open.
+    pub(crate) find: Entity<InputState>,
+    pub(crate) find_open: bool,
+    /// The cells found, and which one the search is on.
+    pub(crate) matches: Vec<(usize, usize)>,
+    pub(crate) at_match: usize,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -151,7 +157,17 @@ impl DataView {
         });
         let filter = cx.new(|cx| InputState::new(window, cx).placeholder(tr("data.filter")));
         let filters = cx.new(|_| FilterBar::default());
+        let find = cx.new(|cx| InputState::new(window, cx).placeholder(tr("data.find")));
         let subscriptions = vec![
+            cx.subscribe_in(
+                &find,
+                window,
+                |this, _, event: &InputEvent, window, cx| match event {
+                    InputEvent::Change => this.search(window, cx),
+                    InputEvent::PressEnter { shift, .. } => this.step(!shift, window, cx),
+                    _ => {}
+                },
+            ),
             // The conditions are written into the box, where they can be adjusted.
             cx.subscribe_in(
                 &filters,
@@ -218,6 +234,10 @@ impl DataView {
             import_dialog: None,
             form_subscription: None,
             edit_subscription: None,
+            find,
+            find_open: false,
+            matches: Vec::new(),
+            at_match: 0,
             _subscriptions: subscriptions,
         }
     }
@@ -995,6 +1015,75 @@ impl DataView {
         .detach();
     }
 
+    /// Opens the box to find text in the rows on view, or closes it.
+    pub(crate) fn toggle_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.find_open {
+            return self.close_find(window, cx);
+        }
+        self.find_open = true;
+        let find = self.find.clone();
+        find.update(cx, |input, cx| input.focus(window, cx));
+        self.search(window, cx);
+        cx.notify();
+    }
+
+    fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.find_open = false;
+        self.matches.clear();
+        self.mark_found(cx);
+        self.grid.focus_handle(cx).focus(window, cx);
+        cx.notify();
+    }
+
+    /// Looks for the text of the box in the rows on view, and goes to the first.
+    pub(crate) fn search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let needle = self.find.read(cx).value().to_string();
+        self.matches = self.grid.read(cx).delegate().find(&needle);
+        self.at_match = 0;
+        self.mark_found(cx);
+        self.go_to_match(window, cx);
+        cx.notify();
+    }
+
+    /// Goes to the next or the previous cell found, round the ends.
+    pub(crate) fn step(&mut self, forward: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let count = self.matches.len();
+        if count == 0 {
+            return;
+        }
+        self.at_match = if forward {
+            (self.at_match + 1) % count
+        } else {
+            (self.at_match + count - 1) % count
+        };
+        self.mark_found(cx);
+        self.go_to_match(window, cx);
+        cx.notify();
+    }
+
+    fn mark_found(&mut self, cx: &mut Context<Self>) {
+        let current = self.matches.get(self.at_match).copied();
+        let found = self.matches.iter().copied().collect();
+        self.grid.update(cx, |grid, cx| {
+            grid.delegate_mut().found = found;
+            grid.delegate_mut().current_match = current;
+            cx.notify();
+        });
+    }
+
+    fn go_to_match(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        let Some((row, column)) = self.matches.get(self.at_match).copied() else {
+            return;
+        };
+        self.grid.update(cx, |grid, cx| {
+            if let Some(shown) = grid.delegate().shown_column(column) {
+                grid.set_selected_cell(row, shown, cx);
+                grid.scroll_to_row(row, cx);
+                grid.scroll_to_col(shown, cx);
+            }
+        });
+    }
+
     /// Shows or hides a column of the table in view. The last one shown stays.
     pub(crate) fn set_column_shown(&mut self, name: &str, shown: bool, cx: &mut Context<Self>) {
         let sort = self.sort.clone();
@@ -1263,6 +1352,55 @@ impl Render for DataView {
                     ),
             )
             .child(div().px_2().pb_2().child(self.filters.clone()))
+            .children(self.find_open.then(|| {
+                let count = self.matches.len();
+                let label = if self.find.read(cx).value().is_empty() {
+                    SharedString::default()
+                } else if count == 0 {
+                    tr("data.find_none")
+                } else {
+                    rust_i18n::t!("data.find_count", at = self.at_match + 1, count = count)
+                        .to_string()
+                        .into()
+                };
+                h_flex()
+                    .px_2()
+                    .pb_2()
+                    .gap_2()
+                    .on_action(
+                        cx.listener(|this, _: &Escape, window, cx| this.close_find(window, cx)),
+                    )
+                    .child(div().w(px(260.)).child(Input::new(&self.find)))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(label),
+                    )
+                    .child(
+                        Button::new("find-previous")
+                            .ghost()
+                            .icon(KitIcon::ChevronUp)
+                            .disabled(count == 0)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.step(false, window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("find-next")
+                            .ghost()
+                            .icon(KitIcon::ChevronDown)
+                            .disabled(count == 0)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.step(true, window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("find-close").ghost().icon(KitIcon::X).on_click(
+                            cx.listener(|this, _, window, cx| this.close_find(window, cx)),
+                        ),
+                    )
+            }))
             .children(self.error.clone().map(|error| {
                 div()
                     .px_2()
@@ -1274,6 +1412,9 @@ impl Render for DataView {
                 div()
                     .key_context("DataGrid")
                     .on_action(cx.listener(Self::edit_selected))
+                    .on_action(
+                        cx.listener(|this, _: &Find, window, cx| this.toggle_find(window, cx)),
+                    )
                     .flex_1()
                     .min_h_0()
                     .child(striped_table(&self.grid, window, cx)),

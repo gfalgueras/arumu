@@ -220,6 +220,41 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     }
     assert_eq!(shown(cx), all);
 
+    // Looking for text marks the cells that hold it, and the arrows go from one to the next.
+    cx.update(|window, cx| {
+        data.update(cx, |this, cx| {
+            this.toggle_find(window, cx);
+            this.find.update(cx, |f, cx| f.set_value("A", window, cx));
+            this.search(window, cx);
+        })
+    });
+    let (found, expected) = cx.read(|cx| {
+        let view = data.read(cx);
+        let delegate = view.grid.read(cx).delegate();
+        let mut expected = Vec::new();
+        for (r, row) in delegate.data.rows.iter().enumerate() {
+            for (c, value) in row.iter().enumerate() {
+                if matches!(value, Value::Text(t) if t.to_lowercase().contains('a')) {
+                    expected.push((r, c));
+                }
+            }
+        }
+        (view.matches.clone(), expected)
+    });
+    assert_eq!(found, [(0, 1)]);
+    assert_eq!(found, expected);
+    // With one cell found, going on comes round to it again, and the table selects it.
+    cx.update(|window, cx| data.update(cx, |this, cx| this.step(true, window, cx)));
+    cx.read(|cx| {
+        let view = data.read(cx);
+        assert_eq!(view.at_match, 0);
+        let grid = view.grid.read(cx);
+        assert_eq!(grid.delegate().current_match, Some((0, 1)));
+        assert_eq!(grid.selected_cell(), Some((0, 1)));
+    });
+    cx.update(|window, cx| data.update(cx, |this, cx| this.toggle_find(window, cx)));
+    assert!(cx.read(|cx| data.read(cx).grid.read(cx).delegate().found.is_empty()));
+
     // The arrows walk the tree from the line clicked last, opening tables.
     let index = cx.read(|cx| {
         let nodes = &workspace.read(cx).nodes;

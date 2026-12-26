@@ -231,3 +231,6 @@ export_db.export: { en: Export…, es: Exportar…, ca: Exportar…, fr: Exporte
 export_db.progress: { en: "%{done} of %{total} tables", es: "%{done} de %{total} tablas", ca: "%{done} de %{total} taules", fr: "%{done} tables sur %{total}" }
 export_db.done: { en: "%{tables} tables exported, %{rows} rows", es: "%{tables} tablas exportadas, %{rows} filas", ca: "%{tables} taules exportades, %{rows} files", fr: "%{tables} tables exportées, %{rows} lignes" }
 data.columns: { en: Columns, es: Columnas, ca: Columnes, fr: Colonnes }
+data.find: { en: Find in the rows…, es: Buscar en las filas…, ca: Cercar a les files…, fr: Chercher dans les lignes… }
+data.find_none: { en: No matches, es: Sin coincidencias, ca: Sense coincidències, fr: Aucun résultat }
+data.find_count: { en: "%{at} of %{count}", es: "%{at} de %{count}", ca: "%{at} de %{count}", fr: "%{at} sur %{count}" }

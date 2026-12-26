@@ -68,6 +68,10 @@ pub struct Grid {
     pub hidden: BTreeSet<String>,
     /// The columns of `data` that are shown, in order: what the table's own indexes mean.
     shown: Vec<usize>,
+    /// The cells that hold the text being looked for, as (row, column of the data).
+    pub found: BTreeSet<(usize, usize)>,
+    /// The one of them the search is on.
+    pub current_match: Option<(usize, usize)>,
 }
 
 /// The rows marked after a click on `row`: with `toggle` (Ctrl) it is added or taken out, with
@@ -116,6 +120,27 @@ impl Grid {
             on_action: Some(Rc::new(on_action)),
             ..Default::default()
         }
+    }
+
+    /// The cells, row by row, of the columns shown whose text holds `needle`, ignoring case.
+    pub fn find(&self, needle: &str) -> Vec<(usize, usize)> {
+        if needle.is_empty() {
+            return Vec::new();
+        }
+        let needle = needle.to_lowercase();
+        let mut found = Vec::new();
+        for (row, values) in self.data.rows.iter().enumerate() {
+            for &column in &self.shown {
+                let holds = match values.get(column) {
+                    Some(Value::Text(text)) => text.to_lowercase().contains(&needle),
+                    _ => false,
+                };
+                if holds {
+                    found.push((row, column));
+                }
+            }
+        }
+        found
     }
 
     /// The names of the columns shown.
@@ -402,6 +427,10 @@ impl TableDelegate for Grid {
             .flex()
             .items_center()
             .when(marked, |cell| cell.bg(cx.theme().primary.opacity(0.15)))
+            .when(self.found.contains(&at), |cell| {
+                let strong = self.current_match == Some(at);
+                cell.bg(cx.theme().warning.opacity(if strong { 0.55 } else { 0.25 }))
+            })
             .on_click(cx.listener(move |table, event: &ClickEvent, _, cx| {
                 let keys = event.modifiers();
                 let toggle = keys.secondary(cx);
@@ -435,10 +464,38 @@ impl TableDelegate for Grid {
 mod tests {
     use std::collections::BTreeSet;
 
-    use super::marked_after;
+    use arumu_core::{Rows, Value};
+
+    use super::{Grid, marked_after};
 
     fn rows(items: &[usize]) -> BTreeSet<usize> {
         items.iter().copied().collect()
+    }
+
+    #[test]
+    fn finds_text_in_the_columns_shown() {
+        let mut grid = Grid::default();
+        let text = |t: &str| Value::text(t);
+        let data = Rows {
+            columns: vec!["id".into(), "name".into(), "note".into()],
+            rows: vec![
+                vec![text("1"), text("Ana"), text("banana")],
+                vec![text("2"), Value::Null, text("none")],
+                vec![text("3"), text("ANNA"), text("x")],
+            ],
+            truncated: false,
+        };
+        grid.set(data.clone(), None);
+        // Row by row, whatever the case, and a NULL holds nothing.
+        assert_eq!(grid.find("an"), [(0, 1), (0, 2), (2, 1)]);
+        assert_eq!(grid.find("ZZ"), []);
+        assert_eq!(grid.find(""), []);
+        // A column left out is not looked in.
+        grid.hidden.insert("note".into());
+        grid.set(data, None);
+        assert_eq!(grid.find("an"), [(0, 1), (2, 1)]);
+        assert_eq!(grid.shown_column(1), Some(1));
+        assert_eq!(grid.shown_column(2), None);
     }
 
     #[test]
