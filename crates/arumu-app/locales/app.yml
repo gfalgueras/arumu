@@ -260,3 +260,4 @@ export_db.destination: { en: Destination, es: Destino, ca: Destinació, fr: Dest
 export_db.to_file: { en: One file, es: Un archivo, ca: Un fitxer, fr: Un fichier }
 export_db.to_clipboard: { en: Clipboard, es: Portapapeles, ca: Porta-retalls, fr: Presse-papiers }
 export_db.to_folder: { en: "A file per table, in a folder", es: "Un archivo por tabla, en una carpeta", ca: "Un fitxer per taula, en una carpeta", fr: "Un fichier par table, dans un dossier" }
+query.parameters: { en: Values of the parameters, es: Valores de los parámetros, ca: Valors dels paràmetres, fr: Valeurs des paramètres }

@@ -2,6 +2,7 @@ mod dml;
 pub mod edit;
 mod filter;
 pub mod objects;
+pub mod params;
 mod statements;
 
 pub use dml::{BuiltStatement, build_row_edit};

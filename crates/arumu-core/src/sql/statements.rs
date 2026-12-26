@@ -69,12 +69,12 @@ fn segments(sql: &str, syntax: Syntax) -> Vec<Range<usize>> {
     out
 }
 
-fn is_name(byte: u8) -> bool {
+pub(super) fn is_name(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_' || byte >= 0x80
 }
 
 /// The `$tag$` that `text` starts with. `$1` is a parameter, not a tag.
-fn dollar_tag(text: &str) -> Option<&str> {
+pub(super) fn dollar_tag(text: &str) -> Option<&str> {
     let bytes = text.as_bytes();
     let end = 1 + bytes[1..].iter().position(|&b| !is_name(b))?;
     (bytes[end] == b'$' && !bytes[1].is_ascii_digit()).then(|| &text[..=end])
@@ -95,7 +95,7 @@ fn inside_trigger(statement: &str) -> bool {
     trigger && !ended
 }
 
-fn end_of_line(bytes: &[u8], from: usize) -> usize {
+pub(super) fn end_of_line(bytes: &[u8], from: usize) -> usize {
     bytes[from..]
         .iter()
         .position(|&b| b == b'\n')

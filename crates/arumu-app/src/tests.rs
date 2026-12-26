@@ -615,6 +615,51 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         })
     });
 
+    // Parameters with a colon are asked for, and what is typed goes in as a value.
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.editor.update(cx, |e, cx| {
+                e.set_value("SELECT :n + 1 AS v, :s AS t, ':n' AS kept", window, cx)
+            });
+        })
+    });
+    cx.simulate_keystrokes("f9");
+    cx.run_until_parked();
+    let asked = cx
+        .read(|cx| query.read(cx).asked.clone())
+        .expect("the parameters asked");
+    assert_eq!(
+        asked.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(),
+        ["n", "s"]
+    );
+    cx.update(|window, cx| {
+        asked[0].1.update(cx, |i, cx| i.set_value("41", window, cx));
+        asked[1]
+            .1
+            .update(cx, |i, cx| i.set_value("it's", window, cx));
+        query.update(cx, |this, cx| this.submit_parameters(window, cx));
+    });
+    wait(cx, "the bound query", |cx| {
+        cx.read(|cx| !query.read(cx).running && query.read(cx).results.len() == 1)
+    });
+    cx.read(|cx| {
+        let grid = query.read(cx).results[0].read(cx);
+        let row: Vec<String> = grid.delegate().data.rows[0]
+            .iter()
+            .map(|v| match v {
+                Value::Text(t) => t.to_string(),
+                _ => String::new(),
+            })
+            .collect();
+        assert_eq!(row, ["42", "it's", ":n"]);
+    });
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.editor
+                .update(cx, |e, cx| e.set_value("SELECT 7", window, cx));
+        })
+    });
+
     // Tabs are saved after a pause, and come back in a new window.
     cx.update(|_, cx| {
         workspace.update(cx, |this, cx| {

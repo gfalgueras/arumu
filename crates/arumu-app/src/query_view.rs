@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use arumu_core::sql::params::{bind, literal, parameters};
 use arumu_core::sql::{Syntax, split_statements, statement_at};
 use arumu_core::storage::{HistoryEntry, Storage};
 use arumu_core::{CancelHandle, Connection, QueryOutput, StatementRun};
@@ -15,7 +16,7 @@ use gpui::{
 use gpui_component::WindowExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Editor, EditorState, InputEvent};
+use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::resizable::{ResizableState, resizable_panel, v_resizable};
 use gpui_component::tab::{Tab, TabBar};
@@ -61,6 +62,12 @@ pub struct QueryView {
     pub(crate) file: Option<PathBuf>,
     /// Whether a script goes on with the statements after one that fails.
     pub(crate) keep_going: bool,
+    /// The `:name` parameters being asked for, with what is typed for each.
+    pub(crate) asked: Option<Vec<(String, Entity<InputState>)>>,
+    /// What was typed for each parameter last, to offer again.
+    typed: std::collections::BTreeMap<String, String>,
+    /// The script that waits for the values of its parameters, and whether to record it.
+    waiting: (Vec<String>, bool),
     _subscription: Subscription,
 }
 
@@ -105,6 +112,9 @@ impl QueryView {
             editor_height: shared.editor_height,
             file: None,
             keep_going: false,
+            asked: None,
+            typed: Default::default(),
+            waiting: (Vec::new(), true),
             _subscription: subscription,
         }
     }
@@ -138,7 +148,7 @@ impl QueryView {
             .into_iter()
             .map(str::to_owned)
             .collect();
-        self.run(statements, true, window, cx);
+        self.run_asking(statements, true, window, cx);
     }
 
     /// Shows the plan of the selection's first statement, or of the one at the
@@ -300,7 +310,87 @@ impl QueryView {
         let editor = self.editor.read(cx);
         let sql = editor.value();
         let statement = statement_at(&sql, editor.cursor(), syntax).map(str::to_owned);
-        self.run(statement.into_iter().collect(), true, window, cx);
+        self.run_asking(statement.into_iter().collect(), true, window, cx);
+    }
+
+    /// Runs the statements, after asking for the values of the `:name` parameters they have.
+    fn run_asking(
+        &mut self,
+        statements: Vec<String>,
+        record: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let syntax = self.syntax();
+        let mut names: Vec<String> = Vec::new();
+        for statement in &statements {
+            for name in parameters(statement, syntax) {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+        }
+        if names.is_empty() || self.running {
+            return self.run(statements, record, window, cx);
+        }
+        let inputs: Vec<(String, Entity<InputState>)> = names
+            .into_iter()
+            .map(|name| {
+                let typed = self.typed.get(&name).cloned().unwrap_or_default();
+                let input = cx.new(|cx| InputState::new(window, cx).default_value(typed));
+                (name, input)
+            })
+            .collect();
+        self.asked = Some(inputs.clone());
+        self.waiting = (statements, record);
+        let view = cx.weak_entity();
+        window.open_dialog(cx, move |dialog, _, _| {
+            let fields = inputs.iter().map(|(name, input)| {
+                v_flex()
+                    .gap_1()
+                    .child(
+                        div()
+                            .text_sm()
+                            .child(SharedString::from(format!(":{name}"))),
+                    )
+                    .child(Input::new(input))
+            });
+            let view = view.clone();
+            dialog.title(tr("query.parameters")).w(px(420.)).child(
+                v_flex().gap_3().children(fields).child(
+                    h_flex().justify_end().child(
+                        Button::new("run-with-values")
+                            .primary()
+                            .label(tr("edit.run"))
+                            .on_click(move |_, window, cx| {
+                                window.close_dialog(cx);
+                                let _ =
+                                    view.update(cx, |this, cx| this.submit_parameters(window, cx));
+                            }),
+                    ),
+                ),
+            )
+        });
+    }
+
+    /// Runs what waited for its parameters, with the values typed.
+    pub(crate) fn submit_parameters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(asked), Some(target)) = (self.asked.take(), self.target.clone()) else {
+            return;
+        };
+        let (statements, record) = std::mem::take(&mut self.waiting);
+        let mut values = std::collections::BTreeMap::new();
+        for (name, input) in asked {
+            let typed = input.read(cx).value().to_string();
+            values.insert(name.clone(), literal(&*target.driver, &typed));
+            self.typed.insert(name, typed);
+        }
+        let syntax = self.syntax();
+        let bound = statements
+            .iter()
+            .map(|s| bind(s, syntax, &values))
+            .collect();
+        self.run(bound, record, window, cx);
     }
 
     fn run(
