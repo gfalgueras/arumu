@@ -1485,6 +1485,49 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
             assert!(!this.tabs[0].pinned);
         })
     });
+    // A column that refers to another table offers the rows of that table to pick from.
+    execute(
+        cx,
+        &driver,
+        vec![
+            "CREATE TABLE owners (id INTEGER PRIMARY KEY, name TEXT)".into(),
+            "INSERT INTO owners VALUES (1, 'ana'), (2, 'bo')".into(),
+            "CREATE TABLE cats (id INTEGER PRIMARY KEY, owner_id INTEGER REFERENCES owners(id))"
+                .into(),
+            "INSERT INTO cats VALUES (1, 2)".into(),
+        ],
+    );
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_table("local".into(), "main".into(), "cats".into(), window, cx)
+        })
+    });
+    wait(cx, "the cats", |cx| {
+        cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len() == 1)
+    });
+    cx.update(|window, cx| data.update(cx, |this, cx| this.edit_cell(0, 1, window, cx)));
+    wait(cx, "the lookup", |cx| {
+        cx.read(|cx| data.read(cx).lookup_subscription.is_some())
+    });
+    cx.update(|window, cx| assert!(window.has_active_dialog(cx)));
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_table("local".into(), "main".into(), "notes".into(), window, cx)
+        })
+    });
+    wait(cx, "the notes again", |cx| {
+        cx.read(|cx| {
+            let d = data.read(cx);
+            !d.loading
+                && d.grid
+                    .read(cx)
+                    .delegate()
+                    .data
+                    .columns
+                    .contains(&"body".to_owned())
+        })
+    });
     // Files become rows: bytes in one column, the name in another.
     execute(
         cx,

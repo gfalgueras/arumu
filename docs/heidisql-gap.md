@@ -44,7 +44,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] C4. Quick filter from a cell (equal, not equal, like, greater, less, is null)
 - [x] C5. Choose which columns to show (Columns button; remembered per table while the app runs)
 - [x] C6. Find text in the loaded rows (Ctrl+F)
-- [ ] C7. Foreign key lookup: dropdown of the referenced rows when editing a key column
+- [x] C7. Foreign key lookup: a cell of a single-column foreign key offers the first 500 rows of the referenced table to pick from
 - [ ] C8. Date and time picker for date columns
 - [x] C9. Memo editor (several lines) for text cells, hex dump of binary cells, load a file into a cell and save a cell to a file (no image viewer)
 - [x] C10. Export the shown page, the marked rows or all matching rows to any text format or an Excel workbook

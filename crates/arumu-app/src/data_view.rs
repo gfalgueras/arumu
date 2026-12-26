@@ -11,7 +11,7 @@ use arumu_core::format::Output;
 use arumu_core::format::RowFormat;
 use arumu_core::sql::Syntax;
 use arumu_core::transfer::{self, ExportFormat};
-use arumu_core::{CellValue, ColumnInfo, Connection, RowEdit, Sort, TableQuery, Value};
+use arumu_core::{CellValue, ColumnInfo, Connection, ForeignKey, RowEdit, Sort, TableQuery, Value};
 use gpui::{
     AppContext as _, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _,
     IntoElement, ParentElement as _, PathPromptOptions, Pixels, Render, SharedString,
@@ -23,7 +23,7 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::notification::Notification;
-use gpui_component::select::Select;
+use gpui_component::select::{SearchableVec, Select, SelectEvent};
 use gpui_component::table::{TableEvent, TableState};
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
@@ -33,7 +33,7 @@ use crate::filters::{Changed, FilterBar};
 use crate::grid::{CellAction, CellEditor, Grid, sorted_by};
 use crate::import_dialog::{Import, ImportDialog};
 use crate::row_form::{NewRow, RowForm};
-use crate::structure_forms::choice;
+use crate::structure_forms::{choice, selected};
 use crate::ui::{notify_error, striped_table};
 use crate::{EditSelected, Find, backend, tr};
 
@@ -108,11 +108,44 @@ impl Source {
     }
 }
 
+/// Rows read from a table to pick the value of a key from.
+const LOOKUP_ROWS: u64 = 500;
+
+/// The values of `referenced` in `rows`, each with a label: the value, and what the first other
+/// text column of the row says.
+fn lookup_options(rows: &arumu_core::Rows, referenced: &str) -> Vec<(String, String)> {
+    let Some(key) = rows.columns.iter().position(|c| c == referenced) else {
+        return Vec::new();
+    };
+    let text = |value: &Value| match value {
+        Value::Text(text) => Some(text.to_string()),
+        _ => None,
+    };
+    rows.rows
+        .iter()
+        .filter_map(|row| {
+            let value = text(row.get(key)?)?;
+            let note = row
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != key)
+                .find_map(|(_, v)| text(v).filter(|t| !t.is_empty() && t.parse::<f64>().is_err()));
+            let label = match note {
+                Some(note) => format!("{value} · {note}"),
+                None => value.clone(),
+            };
+            Some((value, label))
+        })
+        .collect()
+}
+
 struct Source {
     driver: Connection,
     database: String,
     table: String,
     columns: Vec<ColumnInfo>,
+    /// Read with the first page of the table.
+    foreign_keys: Option<Vec<ForeignKey>>,
 }
 
 pub struct DataView {
@@ -151,6 +184,7 @@ pub struct DataView {
     pub(crate) matches: Vec<(usize, usize)>,
     pub(crate) at_match: usize,
     _subscriptions: Vec<Subscription>,
+    pub(crate) lookup_subscription: Option<Subscription>,
 }
 
 impl DataView {
@@ -264,6 +298,7 @@ impl DataView {
             matches: Vec::new(),
             at_match: 0,
             _subscriptions: subscriptions,
+            lookup_subscription: None,
         }
     }
 
@@ -281,6 +316,7 @@ impl DataView {
             database,
             table,
             columns: Vec::new(),
+            foreign_keys: None,
         };
         let key = source.key();
         self.source = Some(source);
@@ -423,10 +459,25 @@ impl DataView {
         self.error = None;
         cx.notify();
 
+        let need_keys = self
+            .source
+            .as_ref()
+            .is_some_and(|s| s.foreign_keys.is_none());
         cx.spawn_in(window, async move |this, cx| {
             let response = backend::run(async move {
                 let columns = driver.columns(&query.database, &query.table).await?;
-                Ok((columns, driver.table_data(&query).await?))
+                let keys = if need_keys {
+                    // Only for the lookups of key columns, which can do without.
+                    Some(
+                        driver
+                            .foreign_keys(&query.database, &query.table)
+                            .await
+                            .unwrap_or_default(),
+                    )
+                } else {
+                    None
+                };
+                Ok((columns, keys, driver.table_data(&query).await?))
             })
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
@@ -435,7 +486,10 @@ impl DataView {
                 }
                 this.loading = false;
                 match response {
-                    Ok((columns, page)) => {
+                    Ok((columns, keys, page)) => {
+                        if let (Some(source), Some(keys)) = (&mut this.source, keys) {
+                            source.foreign_keys = Some(keys);
+                        }
                         this.total = page.total;
                         // Rows may have gone since this page was last seen.
                         if page.data.rows.is_empty() && this.page > this.last_page() {
@@ -546,11 +600,82 @@ impl DataView {
                 return;
             }
         };
+        // A column that points at another table can pick from the rows of that table.
+        let reference = self.source.as_ref().and_then(|source| {
+            let key = source
+                .foreign_keys
+                .iter()
+                .flatten()
+                .find(|k| k.columns == [name.clone()] && k.referenced_columns.len() == 1)?;
+            Some((
+                source.driver.clone(),
+                source.database.clone(),
+                key.referenced_table.clone(),
+                key.referenced_columns[0].clone(),
+            ))
+        });
+        let Some((driver, database, table, referenced)) = reference else {
+            return self.open_edit(key, name, current, Vec::new(), window, cx);
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let query = TableQuery {
+                database,
+                table,
+                limit: LOOKUP_ROWS,
+                offset: 0,
+                sort: Vec::new(),
+                filter: String::new(),
+            };
+            let page = backend::run(async move { driver.table_data(&query).await }).await;
+            let options = page.map_or_else(
+                |_| Vec::new(),
+                |page| lookup_options(&page.data, &referenced),
+            );
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.open_edit(key, name, current, options, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// The dialog that edits a cell: a memo, buttons that turn it into an edit, and a list of the
+    /// values the cell can take if it refers to another table.
+    fn open_edit(
+        &mut self,
+        key: Vec<(String, Value)>,
+        name: String,
+        current: String,
+        options: Vec<(String, String)>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         // A memo: several lines, as long text needs.
         let input = cx.new(|cx| {
             TextareaState::new(window, cx)
                 .rows(10)
-                .default_value(current)
+                .default_value(current.clone())
+        });
+        let lookup = (!options.is_empty()).then(|| {
+            let at = options.iter().position(|(value, _)| *value == current);
+            let labels = options
+                .iter()
+                .map(|(_, label)| label.clone().into())
+                .collect();
+            choice(labels, at.unwrap_or(0), window, cx)
+        });
+        self.lookup_subscription = lookup.as_ref().map(|lookup| {
+            let (input, options) = (input.clone(), options.clone());
+            cx.subscribe_in(
+                lookup,
+                window,
+                move |_, lookup, _: &SelectEvent<SearchableVec<SharedString>>, window, cx| {
+                    let at = selected(lookup, cx);
+                    if let Some((value, _)) = options.get(at) {
+                        let value = value.clone();
+                        input.update(cx, |input, cx| input.set_value(value, window, cx));
+                    }
+                },
+            )
         });
         let view = cx.weak_entity();
         let title: SharedString = name.clone().into();
@@ -576,25 +701,29 @@ impl DataView {
                     })
             };
             dialog.title(title.clone()).w(px(560.)).child(
-                v_flex().gap_3().child(Textarea::new(&input)).child(
-                    h_flex()
-                        .gap_2()
-                        .flex_wrap()
-                        .child(button("delete", "edit.delete_row", |_| None).danger())
-                        .child(div().flex_1())
-                        .child(button("null", "edit.set_null", |_| {
-                            Some(CellValue::Value(Value::Null))
-                        }))
-                        .child(button("expr", "edit.save_expr", |s| {
-                            Some(CellValue::Expr(s))
-                        }))
-                        .child(
-                            button("value", "edit.save_value", |s| {
-                                Some(CellValue::Value(Value::text(s)))
-                            })
-                            .primary(),
-                        ),
-                ),
+                v_flex()
+                    .gap_3()
+                    .children(lookup.as_ref().map(Select::new))
+                    .child(Textarea::new(&input))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .flex_wrap()
+                            .child(button("delete", "edit.delete_row", |_| None).danger())
+                            .child(div().flex_1())
+                            .child(button("null", "edit.set_null", |_| {
+                                Some(CellValue::Value(Value::Null))
+                            }))
+                            .child(button("expr", "edit.save_expr", |s| {
+                                Some(CellValue::Expr(s))
+                            }))
+                            .child(
+                                button("value", "edit.save_value", |s| {
+                                    Some(CellValue::Value(Value::text(s)))
+                                })
+                                .primary(),
+                            ),
+                    ),
             )
         });
     }
@@ -1917,5 +2046,28 @@ impl Render for DataView {
                             })),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_the_values_of_a_key_with_a_name() {
+        let rows = arumu_core::Rows {
+            columns: vec!["id".into(), "code".into(), "name".into()],
+            rows: vec![
+                vec![Value::text("1"), Value::text("007"), Value::text("ana")],
+                vec![Value::text("2"), Value::Null, Value::Null],
+            ],
+            truncated: false,
+        };
+        // A number is no label; the first word is.
+        assert_eq!(
+            lookup_options(&rows, "id"),
+            [("1".into(), "1 · ana".into()), ("2".into(), "2".into())]
+        );
+        assert!(lookup_options(&rows, "missing").is_empty());
     }
 }
