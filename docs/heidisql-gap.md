@@ -79,7 +79,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] E3. Insert files into table (load files as blobs)
 - [ ] E4. Find text on the server (search all tables of a database)
 - [ ] E5. Bulk table editor (change engine/collation/comment of several tables)
-- [ ] E6. Table maintenance for several tables at once (check, analyze, optimize, repair)
+- [x] E6. Table maintenance for several tables at once (check, analyze, optimize, repair; database menu)
 - [ ] E7. Copy table to another database or connection
 - [ ] E8. Compare tables (structure diff)
 - [ ] E9. User manager (users, privileges, grants) (MySQL and PostgreSQL)

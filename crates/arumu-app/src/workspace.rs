@@ -117,6 +117,8 @@ pub struct Workspace {
     pub(crate) file_run: Option<Entity<crate::run_file::RunFile>>,
     /// The database export last opened.
     pub(crate) database_export: Option<Entity<crate::export_db::ExportDatabase>>,
+    /// The maintenance window last opened.
+    pub(crate) maintenance: Option<Entity<crate::maintenance::Maintenance>>,
     /// The form to rename or copy a table last opened.
     pub(crate) table_name: Option<Entity<crate::object_forms::TableNameForm>>,
     settings_subscription: Option<Subscription>,
@@ -238,6 +240,7 @@ impl Workspace {
             new_database: None,
             file_run: None,
             database_export: None,
+            maintenance: None,
             table_name: None,
             settings_subscription: None,
         };

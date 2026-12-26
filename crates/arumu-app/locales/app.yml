@@ -254,3 +254,5 @@ tree.export_connections: { en: Export connections…, es: Exportar conexiones…
 tree.import_connections: { en: Import connections…, es: Importar conexiones…, ca: Importar connexions…, fr: Importer des connexions… }
 tree.connections_exported: { en: "Connections exported, without passwords", es: "Conexiones exportadas, sin contraseñas", ca: "Connexions exportades, sense contrasenyes", fr: "Connexions exportées, sans mots de passe" }
 tree.connections_imported: { en: "%{added} added, %{skipped} already there", es: "%{added} añadidas, %{skipped} ya estaban", ca: "%{added} afegides, %{skipped} ja hi eren", fr: "%{added} ajoutées, %{skipped} déjà présentes" }
+tree.maintenance: { en: Maintenance…, es: Mantenimiento…, ca: Manteniment…, fr: Maintenance… }
+maintenance.running: { en: Running…, es: Ejecutando…, ca: Executant…, fr: En cours… }

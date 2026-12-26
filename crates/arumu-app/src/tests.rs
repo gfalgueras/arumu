@@ -1240,6 +1240,36 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     assert!(!text.contains("notes"), "{text}");
     std::fs::remove_file(&dump).unwrap();
 
+    // Maintenance runs on the tables ticked, and each answers for itself.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_maintenance("local", "main", window, cx)
+        })
+    });
+    wait(cx, "the maintenance window", |cx| {
+        cx.read(|cx| workspace.read(cx).maintenance.is_some())
+    });
+    let maintenance = cx.read(|cx| workspace.read(cx).maintenance.clone().unwrap());
+    cx.update(|window, cx| {
+        maintenance.update(cx, |this, cx| {
+            this.only(&["notes", "ran"]);
+            this.run("ANALYZE", window, cx);
+        })
+    });
+    wait(cx, "the maintenance", |cx| {
+        cx.read(|cx| maintenance.read(cx).answers.is_some())
+    });
+    cx.read(|cx| {
+        let maintenance = maintenance.read(cx);
+        let (operation, answers) = maintenance.answers.as_ref().unwrap();
+        assert_eq!(*operation, "ANALYZE");
+        let tables: Vec<&str> = answers.iter().map(|(t, _)| t.as_str()).collect();
+        assert_eq!(tables, ["notes", "ran"]);
+        assert!(answers.iter().all(|(_, a)| a.is_ok()), "{answers:?}");
+        assert!(!maintenance.running);
+    });
+    cx.update(|window, cx| window.close_dialog(cx));
+
     // Connections of a file are added to the saved ones; those already there stay.
     let shared = dir.join("shared.json");
     std::fs::write(

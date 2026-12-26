@@ -11,6 +11,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 
 use crate::export_db::ExportDatabase;
+use crate::maintenance::Maintenance;
 use crate::object_forms::{DatabaseForm, Run, TableName, TableNameForm};
 use crate::run_file::RunFile;
 use crate::sidebar::Node;
@@ -58,6 +59,8 @@ pub(crate) enum TreeAction {
     RunFile,
     /// Writes some of the tables of the database to a `.sql` file.
     ExportDatabase,
+    /// Checks, analyzes or optimizes several tables of the database.
+    Maintenance,
 }
 
 impl TreeAction {
@@ -89,6 +92,7 @@ impl TreeAction {
             TreeAction::SortBySize => "tree.sort_by_size",
             TreeAction::RunFile => "tree.run_file",
             TreeAction::ExportDatabase => "tree.export_database",
+            TreeAction::Maintenance => "tree.maintenance",
             TreeAction::Generate(Template::Select) => "tree.generate_select",
             TreeAction::Generate(Template::Insert) => "tree.generate_insert",
             TreeAction::Generate(Template::Update) => "tree.generate_update",
@@ -127,7 +131,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             vec![ExportConnections, ImportConnections],
         ],
         Node::Database { .. } => vec![
-            vec![CreateTable, RunFile, ExportDatabase],
+            vec![CreateTable, RunFile, ExportDatabase, Maintenance],
             vec![Refresh],
             vec![CopyName],
             if manage && alter {
@@ -274,6 +278,12 @@ impl Workspace {
                     connection, name, ..
                 },
             ) => self.open_export(connection, name, window, cx),
+            (
+                TreeAction::Maintenance,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.open_maintenance(connection, name, window, cx),
             (TreeAction::CreateDatabase, Node::Connection { name, .. }) => {
                 self.open_database_form(name, None, window, cx)
             }
@@ -462,6 +472,39 @@ impl Workspace {
             skipped = skipped
         );
         window.push_notification(Notification::success(message.to_string()), cx);
+    }
+
+    /// Lists the tables of a database in a window to run maintenance on some of them.
+    pub(crate) fn open_maintenance(
+        &mut self,
+        connection: &str,
+        database: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let (driver, database) = (session.driver.clone(), database.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let (listing, name) = (driver.clone(), database.clone());
+            let tables = backend::run(async move { listing.tables(&name).await }).await;
+            let _ = this.update_in(cx, |this, window, cx| match tables {
+                Ok(tables) => {
+                    let names = tables.into_iter().map(|t| t.name).collect();
+                    let view = cx.new(|_| Maintenance::new(driver, database, names));
+                    this.maintenance = Some(view.clone());
+                    window.open_dialog(cx, move |dialog, _, _| {
+                        dialog
+                            .title(tr("tree.maintenance"))
+                            .w(px(520.))
+                            .child(view.clone())
+                    });
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// Lists the tables of a database in a window where some are chosen to be written to a file.
