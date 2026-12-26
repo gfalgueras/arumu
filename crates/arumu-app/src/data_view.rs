@@ -96,6 +96,7 @@ const REMEMBERED: usize = 24;
 type TableKey = (usize, String, String);
 
 struct Remembered {
+    queued: Vec<RowEdit>,
     page: u64,
     sort: Vec<Sort>,
     filter: String,
@@ -193,6 +194,12 @@ pub struct DataView {
     /// The user has asked, this session, not to confirm updates or deletions.
     pub(crate) skip_update: bool,
     pub(crate) skip_delete: bool,
+    /// Edits are kept to be posted together instead of run one by one.
+    pub(crate) batch: bool,
+    /// The edits kept, which show on the rows as if made.
+    pub(crate) queued: Vec<RowEdit>,
+    /// How many of the queued edits are being posted.
+    posting: usize,
     pub(crate) loading: bool,
     error: Option<SharedString>,
     /// Bumped on every load so that a late response is dropped.
@@ -327,6 +334,9 @@ impl DataView {
             matches: Vec::new(),
             at_match: 0,
             _subscriptions: subscriptions,
+            batch: false,
+            queued: Vec::new(),
+            posting: 0,
             lookup_subscription: None,
             calendar_subscription: None,
         }
@@ -352,10 +362,11 @@ impl DataView {
         self.source = Some(source);
         let known = self.memory.iter().position(|(k, _)| *k == key);
         let state = known.map(|i| self.memory.remove(i).1);
-        let (page, sort, filter, widths, hidden) = match state {
-            Some(s) => (s.page, s.sort, s.filter, s.widths, s.hidden),
+        let (page, sort, filter, widths, hidden, queued) = match state {
+            Some(s) => (s.page, s.sort, s.filter, s.widths, s.hidden, s.queued),
             None => Default::default(),
         };
+        self.queued = queued;
         self.page = page;
         self.sort = sort;
         self.applied_filter = filter.clone();
@@ -376,6 +387,7 @@ impl DataView {
         let Some(source) = &self.source else { return };
         let key = source.key();
         let state = Remembered {
+            queued: self.queued.clone(),
             page: self.page,
             sort: self.sort.clone(),
             filter: self.applied_filter.clone(),
@@ -399,6 +411,7 @@ impl DataView {
             .is_some_and(|s| Arc::ptr_eq(&s.driver, driver))
         {
             self.source = None;
+            self.queued.clear();
             self.generation += 1;
             self.clear(cx);
         }
@@ -554,6 +567,12 @@ impl DataView {
                             source.columns = columns;
                         }
                         let sort = this.sort.clone();
+                        // Edits kept still show on the rows.
+                        let mut data = page.data;
+                        let mut marks = crate::batch::Marks::default();
+                        for edit in &this.queued {
+                            marks.apply(&mut data, edit);
+                        }
                         // An input that goes away takes the focus with it.
                         if this.grid.read(cx).delegate().editor.is_some() {
                             this.grid.focus_handle(cx).focus(window, cx);
@@ -564,7 +583,8 @@ impl DataView {
                                 .selected_cell()
                                 .and_then(|(r, c)| Some((r, grid.delegate().data_column(c)?)));
                             grid.delegate_mut().keys = keys;
-                            grid.delegate_mut().set(page.data, &sort);
+                            grid.delegate_mut().set(data, &sort);
+                            grid.delegate_mut().marks = marks;
                             grid.delegate_mut().quick = quick;
                             grid.clear_selection(cx);
                             grid.refresh(cx);
@@ -1191,6 +1211,50 @@ impl DataView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.batch {
+            self.queue(edits, cx);
+        } else {
+            self.confirm_now(edits, false, window, cx);
+        }
+    }
+
+    /// Keeps `edits` to be posted later, showing them on the rows.
+    fn queue(&mut self, edits: Vec<RowEdit>, cx: &mut Context<Self>) {
+        self.grid.update(cx, |grid, cx| {
+            let delegate = grid.delegate_mut();
+            let mut marks = std::mem::take(&mut delegate.marks);
+            for edit in &edits {
+                marks.apply(&mut delegate.data, edit);
+            }
+            delegate.marks = marks;
+            grid.refresh(cx);
+        });
+        self.queued.extend(edits);
+        cx.notify();
+    }
+
+    /// Runs the edits kept, after showing them.
+    pub(crate) fn post(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let edits = self.queued.clone();
+        if !edits.is_empty() {
+            self.confirm_now(edits, true, window, cx);
+        }
+    }
+
+    /// Forgets the edits kept and shows the rows as they are.
+    pub(crate) fn discard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.queued.clear();
+        self.load(window, cx);
+    }
+
+    /// Shows the statements and runs them once accepted; `posting` if they are the edits kept.
+    fn confirm_now(
+        &mut self,
+        edits: Vec<RowEdit>,
+        posting: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(source) = &self.source else { return };
         let driver = source.driver.clone();
         let (database, table) = (source.database.clone(), source.table.clone());
@@ -1201,6 +1265,9 @@ impl DataView {
             self.skip_update
         };
         if skip {
+            if posting {
+                self.posting = edits.len();
+            }
             Self::apply((driver, database, table, edits), window, cx);
             return;
         }
@@ -1273,6 +1340,9 @@ impl DataView {
                                         } else if dont_ask.get() {
                                             this.skip_update = true;
                                         }
+                                        if posting {
+                                            this.posting = request.3.len();
+                                        }
                                         DataView::apply(request, window, cx)
                                     });
                                 },
@@ -1290,21 +1360,34 @@ impl DataView {
         let deletes = edits.iter().all(|e| matches!(e, RowEdit::Delete { .. }));
         cx.spawn_in(window, async move |this, cx| {
             let result = backend::run(async move {
-                for edit in &edits {
-                    driver.apply_row_edit(&database, &table, edit).await?;
+                for (done, edit) in edits.iter().enumerate() {
+                    if let Err(error) = driver.apply_row_edit(&database, &table, edit).await {
+                        return Ok((done, Some(error)));
+                    }
                 }
-                Ok(())
+                Ok((edits.len(), None))
             })
             .await;
-            let _ = this.update_in(cx, |this, window, cx| match result {
-                Ok(()) => {
+            let _ = this.update_in(cx, |this, window, cx| {
+                let (done, error) = match result {
+                    Ok(result) => result,
+                    Err(error) => (0, Some(error)),
+                };
+                // What ran is not kept any more, and what did not stays to be posted again.
+                let posted = std::mem::take(&mut this.posting);
+                if posted > 0 {
+                    this.queued.drain(..done.min(this.queued.len()));
+                }
+                if let Some(error) = &error {
+                    window.push_notification(Notification::error(error.to_string()), cx);
+                }
+                if error.is_none() || posted > 0 {
                     // Another row is about to take the place of the deleted one.
                     if deletes {
                         this.grid.update(cx, |grid, cx| grid.clear_selection(cx));
                     }
                     this.load(window, cx);
                 }
-                Err(error) => window.push_notification(Notification::error(error.to_string()), cx),
             });
         })
         .detach();
@@ -1968,6 +2051,32 @@ impl Render for DataView {
                             .label(tr("data.refresh"))
                             .on_click(cx.listener(|this, _, window, cx| this.load(window, cx))),
                     )
+                    .child(
+                        Button::new("batch")
+                            .label(tr("data.batch"))
+                            .tooltip(tr("data.batch_hint"))
+                            .selected(self.batch)
+                            .disabled(!self.queued.is_empty())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.batch = !this.batch;
+                                cx.notify();
+                            })),
+                    )
+                    .children((!self.queued.is_empty()).then(|| {
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("post")
+                                    .primary()
+                                    .label(format!("{} ({})", tr("data.post"), self.queued.len()))
+                                    .on_click(
+                                        cx.listener(|this, _, window, cx| this.post(window, cx)),
+                                    ),
+                            )
+                            .child(Button::new("discard").label(tr("edit.cancel")).on_click(
+                                cx.listener(|this, _, window, cx| this.discard(window, cx)),
+                            ))
+                    }))
                     .child({
                         let view = cx.entity();
                         let current = self.auto_seconds;

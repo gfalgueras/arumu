@@ -88,6 +88,8 @@ pub struct Grid {
     pub keys: BTreeSet<String>,
     /// Whether the first column of the table counts the rows, as the settings ask.
     numbered: bool,
+    /// The cells and rows that hold edits not posted yet.
+    pub marks: crate::batch::Marks,
 }
 
 /// The columns sorted by once `change` is made: alone, or among the ones there were, where the
@@ -208,6 +210,7 @@ impl Grid {
     }
 
     pub fn set(&mut self, data: Rows, sort: &[Sort]) {
+        self.marks = Default::default();
         // Every column shows if the hidden ones are all there is.
         let mut shown: Vec<usize> = (0..data.columns.len())
             .filter(|&i| !self.hidden.contains(&data.columns[i]))
@@ -509,6 +512,11 @@ impl TableDelegate for Grid {
         // Only the cells on screen are formatted, so large results cost nothing.
         let value = self.data.rows.get(row_ix).and_then(|row| row.get(col_ix));
         let marked = self.marked.contains(&row_ix);
+        let (edited, removed, added) = (
+            self.marks.changed.contains(&at),
+            self.marks.removed.contains(&row_ix),
+            self.marks.added.contains(&row_ix),
+        );
         let cell = div()
             .id(("cell", row_ix << 16 | col_ix))
             .debug_selector(move || format!("cell-{row_ix}-{col_ix}"))
@@ -516,6 +524,11 @@ impl TableDelegate for Grid {
             .flex()
             .items_center()
             .when(marked, |cell| cell.bg(cx.theme().primary.opacity(0.15)))
+            .when(added, |cell| cell.bg(cx.theme().success.opacity(0.2)))
+            .when(removed, |cell| {
+                cell.bg(cx.theme().danger.opacity(0.2)).line_through()
+            })
+            .when(edited, |cell| cell.bg(cx.theme().info.opacity(0.25)))
             .when(self.found.contains(&at), |cell| {
                 let strong = self.current_match == Some(at);
                 cell.bg(cx.theme().warning.opacity(if strong { 0.55 } else { 0.25 }))

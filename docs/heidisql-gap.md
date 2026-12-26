@@ -49,7 +49,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] C9. Memo editor (several lines) for text cells, hex dump of binary cells, load a file into a cell and save a cell to a file (no image viewer)
 - [x] C10. Export the shown page, the marked rows or all matching rows to any text format or an Excel workbook
 - [x] C11. Export the result of a query tab (button beside its status, same formats)
-- [ ] C12. Post or cancel edits in a batch
+- [x] C12. Batch edits: with Batch on, edits are kept, shown on the rows (changed, deleted, added) and posted together or dropped; inserts from the form and files in cells still run at once
 - [x] C13. Row count is exact (count(*)); the rows can reload every 5, 10, 30 or 60 s
 - [x] C14. Sort by several columns (Ctrl or Shift on a column head adds it; a third click takes it out)
 - (skip) C15. Show the SQL that loaded the data: the statement log already shows it

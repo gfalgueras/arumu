@@ -390,3 +390,6 @@ files.done: { en: "Rows added:", es: "Filas añadidas:", ca: "Files afegides:", 
 schema.index_method: { en: Method, es: Método, ca: Mètode, fr: Méthode }
 schema.index_length: { en: Prefix length, es: Longitud del prefijo, ca: Longitud del prefix, fr: Longueur du préfixe }
 schema.descending: { en: Descending, es: Descendente, ca: Descendent, fr: Décroissant }
+data.batch: { en: Batch, es: Lote, ca: Lot, fr: Lot }
+data.batch_hint: { en: Keep edits to post them together, es: Guarda las ediciones para publicarlas juntas, ca: Guarda les edicions per publicar-les juntes, fr: Garde les modifications pour les publier ensemble }
+data.post: { en: Post, es: Publicar, ca: Publicar, fr: Publier }

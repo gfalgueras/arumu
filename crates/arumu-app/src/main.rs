@@ -3,6 +3,7 @@
 
 mod assets;
 mod backend;
+mod batch;
 mod bulk_edit;
 mod column_type;
 mod compare_tables;

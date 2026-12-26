@@ -7,7 +7,9 @@ use std::time::{Duration, Instant};
 use arumu_core::sql::objects::Template;
 use arumu_core::storage::{Settings, Storage};
 use arumu_core::transfer::ExportFormat;
-use arumu_core::{CancelHandle, ColumnInfo, Connection, Position, RowEdit, SchemaChange, Value};
+use arumu_core::{
+    CancelHandle, CellValue, ColumnInfo, Connection, Position, RowEdit, SchemaChange, Value,
+};
 use gpui::{
     App as GpuiApp, AppContext as _, Context, Empty, Entity, IntoElement, Modifiers, MouseButton,
     Render, TestAppContext, VisualTestContext, Window,
@@ -1612,6 +1614,85 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     });
     assert_eq!(count_rows(cx, &driver, "notes"), rows_before);
     cx.update(|window, cx| workspace.update(cx, |this, cx| this.activate(View::Data, window, cx)));
+
+    // Edits can be kept, shown as if made, and posted together or dropped.
+    let body = |cx: &mut VisualTestContext| {
+        cx.read(|cx| {
+            let d = data.read(cx);
+            let grid = d.grid.read(cx);
+            let column = grid
+                .delegate()
+                .data
+                .columns
+                .iter()
+                .position(|c| c == "body");
+            let row = grid.delegate().data.rows.first().cloned();
+            (column, row)
+        })
+    };
+    let (Some(at), Some(first)) = body(cx) else {
+        panic!("the notes have no rows or no body")
+    };
+    let key = vec![("id".to_owned(), first[0].clone())];
+    cx.update(|_, cx| {
+        data.update(cx, |this, _| {
+            this.batch = true;
+            this.skip_update = true;
+        })
+    });
+    let edit = RowEdit::Update {
+        key: key.clone(),
+        column: "body".into(),
+        value: CellValue::Value(Value::text("batched hi")),
+    };
+    cx.update(|window, cx| data.update(cx, |this, cx| this.confirm(edit, window, cx)));
+    cx.run_until_parked();
+    assert_eq!(cx.read(|cx| data.read(cx).queued.len()), 1);
+    assert_eq!(body(cx).1.unwrap()[at], Value::text("batched hi"));
+    assert_eq!(
+        count_rows(cx, &driver, "notes WHERE body = 'batched hi'"),
+        0
+    );
+    // It still shows after the rows are read again.
+    cx.update(|window, cx| data.update(cx, |this, cx| this.load(window, cx)));
+    wait(cx, "the rows again", |cx| {
+        cx.read(|cx| !data.read(cx).loading)
+            && body(cx)
+                .1
+                .is_some_and(|r| r[at] == Value::text("batched hi"))
+    });
+    assert!(cx.read(|cx| {
+        let d = data.read(cx);
+        d.grid.read(cx).delegate().marks.changed.contains(&(0, at))
+    }));
+    cx.update(|window, cx| data.update(cx, |this, cx| this.post(window, cx)));
+    wait(cx, "the post", |cx| {
+        cx.read(|cx| data.read(cx).queued.is_empty())
+            && count_rows(cx, &driver, "notes WHERE body = 'batched hi'") == 1
+    });
+    // What is dropped never reaches the table.
+    let edit = RowEdit::Delete { key };
+    cx.update(|window, cx| data.update(cx, |this, cx| this.confirm(edit, window, cx)));
+    cx.run_until_parked();
+    assert!(cx.read(|cx| {
+        let d = data.read(cx);
+        d.grid.read(cx).delegate().marks.removed.contains(&0)
+    }));
+    let before = count_rows(cx, &driver, "notes");
+    cx.update(|window, cx| data.update(cx, |this, cx| this.discard(window, cx)));
+    wait(cx, "the rows after dropping", |cx| {
+        cx.read(|cx| {
+            let d = data.read(cx);
+            !d.loading && d.queued.is_empty() && d.grid.read(cx).delegate().marks.removed.is_empty()
+        })
+    });
+    assert_eq!(count_rows(cx, &driver, "notes"), before);
+    cx.update(|_, cx| {
+        data.update(cx, |this, _| {
+            this.batch = false;
+            this.skip_update = false;
+        })
+    });
 
     // Files become rows: bytes in one column, the name in another.
     execute(
