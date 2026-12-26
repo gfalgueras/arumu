@@ -10,14 +10,17 @@ use std::time::Duration;
 use arumu_core::transfer::{DumpOptions, dump};
 use arumu_core::{Connection, Result};
 use gpui::{
-    Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, SharedString,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px,
+    ClipboardItem, Context, InteractiveElement as _, IntoElement, ParentElement as _,
+    PathPromptOptions, Render, SharedString, StatefulInteractiveElement as _, Styled as _, Window,
+    div, px,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::progress::Progress;
+use gpui_component::select::Select;
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
+use crate::structure_forms::{Choice, choice, field, selected};
 use crate::{backend, tr};
 
 const REFRESH: Duration = Duration::from_millis(100);
@@ -29,7 +32,17 @@ pub(crate) enum State {
     Done(std::result::Result<u64, String>),
 }
 
+/// Where a dump goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Target {
+    File(PathBuf),
+    Clipboard,
+    /// A file for each table, in this folder.
+    Folder(PathBuf),
+}
+
 pub struct ExportDatabase {
+    destination: Choice,
     driver: Connection,
     database: String,
     tables: Vec<(String, bool)>,
@@ -42,7 +55,13 @@ pub struct ExportDatabase {
 }
 
 impl ExportDatabase {
-    pub fn new(driver: Connection, database: String, tables: Vec<String>) -> Self {
+    pub fn new(
+        driver: Connection,
+        database: String,
+        tables: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
         ExportDatabase {
             driver,
             database,
@@ -52,6 +71,16 @@ impl ExportDatabase {
             drop: true,
             finished: Arc::new(AtomicUsize::new(0)),
             selected: 0,
+            destination: choice(
+                vec![
+                    tr("export_db.to_file"),
+                    tr("export_db.to_clipboard"),
+                    tr("export_db.to_folder"),
+                ],
+                0,
+                window,
+                cx,
+            ),
             state: State::Choosing,
         }
     }
@@ -80,21 +109,49 @@ impl ExportDatabase {
         self.tables.iter().any(|(_, on)| *on) && (self.structure || self.data)
     }
 
-    fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let home = std::env::home_dir().unwrap_or_default();
-        let name = format!("{}.sql", self.database);
-        let path = cx.prompt_for_new_path(&home, Some(&name));
-        cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(path))) = path.await else {
-                return;
-            };
-            let _ = this.update_in(cx, |this, window, cx| this.start(path, window, cx));
-        })
-        .detach();
+    /// Asks where to write, as far as the destination chosen needs, and starts.
+    fn choose_target(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match selected(&self.destination, cx) {
+            1 => self.start(Target::Clipboard, window, cx),
+            2 => {
+                let folders = cx.prompt_for_paths(PathPromptOptions {
+                    files: false,
+                    directories: true,
+                    multiple: false,
+                    prompt: None,
+                });
+                cx.spawn_in(window, async move |this, cx| {
+                    let Ok(Ok(Some(paths))) = folders.await else {
+                        return;
+                    };
+                    let Some(path) = paths.into_iter().next() else {
+                        return;
+                    };
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.start(Target::Folder(path), window, cx)
+                    });
+                })
+                .detach();
+            }
+            _ => {
+                let home = std::env::home_dir().unwrap_or_default();
+                let name = format!("{}.sql", self.database);
+                let path = cx.prompt_for_new_path(&home, Some(&name));
+                cx.spawn_in(window, async move |this, cx| {
+                    let Ok(Ok(Some(path))) = path.await else {
+                        return;
+                    };
+                    let _ = this.update_in(cx, |this, window, cx| {
+                        this.start(Target::File(path), window, cx)
+                    });
+                })
+                .detach();
+            }
+        }
     }
 
-    /// Writes the chosen tables to `path`, and redraws as it goes.
-    pub(crate) fn start(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// Writes the chosen tables to `target`, and redraws as it goes.
+    pub(crate) fn start(&mut self, target: Target, window: &mut Window, cx: &mut Context<Self>) {
         if !self.ready() || !matches!(self.state, State::Choosing) {
             return;
         }
@@ -110,13 +167,44 @@ impl ExportDatabase {
         let finished = self.finished.clone();
         cx.notify();
         cx.spawn_in(window, async move |this, cx| {
-            let result: Result<u64> = backend::run(async move {
-                let mut out = BufWriter::new(File::create(&path)?);
-                dump(&*driver, &database, &tables, options, &finished, &mut out).await
+            let result: Result<(u64, Option<String>)> = backend::run(async move {
+                match target {
+                    Target::File(path) => {
+                        let mut out = BufWriter::new(File::create(&path)?);
+                        let rows = dump(&*driver, &database, &tables, options, &finished, &mut out)
+                            .await?;
+                        Ok((rows, None))
+                    }
+                    Target::Clipboard => {
+                        let mut out = Vec::new();
+                        let rows = dump(&*driver, &database, &tables, options, &finished, &mut out)
+                            .await?;
+                        Ok((rows, Some(String::from_utf8_lossy(&out).into_owned())))
+                    }
+                    Target::Folder(folder) => {
+                        let mut rows = 0;
+                        for table in &tables {
+                            let one = std::slice::from_ref(table);
+                            let path = folder.join(format!("{table}.sql"));
+                            let mut out = BufWriter::new(File::create(&path)?);
+                            rows += dump(&*driver, &database, one, options, &finished, &mut out)
+                                .await?;
+                        }
+                        Ok((rows, None))
+                    }
+                }
             })
             .await;
             let _ = this.update_in(cx, |this, _, cx| {
-                this.state = State::Done(result.map_err(|e| e.to_string()));
+                this.state = State::Done(match result {
+                    Ok((rows, copied)) => {
+                        if let Some(text) = copied {
+                            cx.write_to_clipboard(ClipboardItem::new_string(text));
+                        }
+                        Ok(rows)
+                    }
+                    Err(error) => Err(error.to_string()),
+                });
                 cx.notify();
             });
         })
@@ -249,6 +337,10 @@ impl ExportDatabase {
                         self.data,
                         |this, on| this.data = on,
                     ))
+                    .child(field(
+                        "export_db.destination",
+                        Select::new(&self.destination),
+                    ))
                     .child(option(
                         "export-drop",
                         "export_db.drop",
@@ -262,7 +354,9 @@ impl ExportDatabase {
                         .primary()
                         .label(tr("export_db.export"))
                         .disabled(!self.ready())
-                        .on_click(cx.listener(|this, _, window, cx| this.choose_file(window, cx))),
+                        .on_click(
+                            cx.listener(|this, _, window, cx| this.choose_target(window, cx)),
+                        ),
                 ),
             )
     }

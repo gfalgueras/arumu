@@ -1219,7 +1219,7 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         export.update(cx, |export, cx| {
             export.only(&["ran"]);
             export.set_options(true, true, true);
-            export.start(path, window, cx)
+            export.start(crate::export_db::Target::File(path), window, cx)
         })
     });
     wait(cx, "the export", |cx| {
@@ -1239,6 +1239,56 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     );
     assert!(!text.contains("notes"), "{text}");
     std::fs::remove_file(&dump).unwrap();
+
+    // The same, to the clipboard and to a file for each table.
+    for folder in [false, true] {
+        cx.update(|window, cx| window.close_dialog(cx));
+        cx.update(|window, cx| {
+            workspace.update(cx, |this, cx| this.open_export("local", "main", window, cx))
+        });
+        cx.run_until_parked();
+        wait(cx, "the export window", |cx| {
+            cx.read(|cx| workspace.read(cx).database_export.is_some())
+        });
+        let export = cx.read(|cx| workspace.read(cx).database_export.clone().unwrap());
+        let out = dir.join("per-table");
+        std::fs::create_dir_all(&out).unwrap();
+        let target = if folder {
+            crate::export_db::Target::Folder(out.clone())
+        } else {
+            crate::export_db::Target::Clipboard
+        };
+        cx.update(|window, cx| {
+            export.update(cx, |export, cx| {
+                export.only(&["notes", "ran"]);
+                export.set_options(true, true, false);
+                export.start(target, window, cx)
+            })
+        });
+        wait(cx, "the export", |cx| {
+            cx.read(|cx| matches!(export.read(cx).state, crate::export_db::State::Done(_)))
+        });
+        cx.read(|cx| {
+            if let crate::export_db::State::Done(result) = &export.read(cx).state {
+                assert!(result.is_ok(), "{result:?}");
+            }
+        });
+        if folder {
+            let one = std::fs::read_to_string(out.join("ran.sql")).unwrap();
+            assert!(
+                one.contains("INSERT INTO \"ran\"") && !one.contains("notes"),
+                "{one}"
+            );
+            assert!(out.join("notes.sql").exists());
+        } else {
+            let copied = cx.read(|cx| cx.read_from_clipboard().and_then(|i| i.text()));
+            let copied = copied.unwrap();
+            assert!(
+                copied.contains("CREATE TABLE ran") && copied.contains("notes"),
+                "{copied}"
+            );
+        }
+    }
 
     // Maintenance runs on the tables ticked, and each answers for itself.
     cx.update(|window, cx| {

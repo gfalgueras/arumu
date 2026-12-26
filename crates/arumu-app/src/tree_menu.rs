@@ -519,6 +519,7 @@ impl Workspace {
             return;
         };
         let (driver, database) = (session.driver.clone(), database.to_owned());
+        self.database_export = None;
         cx.spawn_in(window, async move |this, cx| {
             let (listing, other, name) = (driver.clone(), driver.clone(), database.clone());
             let tables = backend::run(async move { listing.tables(&name).await }).await;
@@ -538,7 +539,8 @@ impl Workspace {
                         .map(|t| t.name)
                         .filter(|n| !views.contains(n))
                         .collect();
-                    let form = cx.new(|_| ExportDatabase::new(driver, database, names));
+                    let form =
+                        cx.new(|cx| ExportDatabase::new(driver, database, names, window, cx));
                     this.database_export = Some(form.clone());
                     window.open_dialog(cx, move |dialog, _, _| {
                         dialog
