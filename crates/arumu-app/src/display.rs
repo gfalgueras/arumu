@@ -1,4 +1,5 @@
-//! How the grids show their values: the options of Settings that every grid reads.
+//! How the grids show their values and the editor looks: the options of Settings that every
+//! grid and editor reads.
 
 use std::cell::RefCell;
 
@@ -17,6 +18,14 @@ pub struct Display {
     pub bold_keys: bool,
     /// In pixels; zero for the default.
     pub grid_font_size: u32,
+    pub editor_font: String,
+    pub editor_font_size: u32,
+    pub tab_width: u32,
+    pub hard_tabs: bool,
+    pub hide_line_numbers: bool,
+    pub hide_indent_guides: bool,
+    pub no_wrap: bool,
+    pub show_whitespace: bool,
 }
 
 // The window lives on one thread, and so does what it shows; a thread of its own for each test
@@ -38,6 +47,14 @@ pub fn set(settings: &Settings) {
         plain_rows: settings.plain_rows,
         bold_keys: settings.bold_keys,
         grid_font_size: settings.grid_font_size,
+        editor_font: settings.editor_font.clone(),
+        editor_font_size: settings.editor_font_size,
+        tab_width: settings.tab_width,
+        hard_tabs: settings.hard_tabs,
+        hide_line_numbers: settings.hide_line_numbers,
+        hide_indent_guides: settings.hide_indent_guides,
+        no_wrap: settings.no_wrap,
+        show_whitespace: settings.show_whitespace,
     };
     CURRENT.with(|current| *current.borrow_mut() = display);
 }

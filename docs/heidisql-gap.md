@@ -104,9 +104,9 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 ## G. Preferences
 
 - [x] G1. Data formats: NULL colour, thousands separator, date format (applied to values that look like numbers and dates)
-- [ ] G2. Fonts of the editor and the grid, and their sizes
+- [x] G2. Fonts of the editor (family and size) and the grid (size)
 - [x] G3. Grid options: row numbers, zebra rows, bold primary-key headers, grid font size
-- [ ] G4. Editor options: tab width, auto indent, highlight line
+- [x] G4. Editor options: tab width, hard tabs, line numbers, indent guides, wrapping and whitespace by default (auto indent and current-line highlight are the editor's own)
 - [ ] G5. Query log size and rotation to a file
 - [ ] G6. Confirm-on-close and "restore session" options
 

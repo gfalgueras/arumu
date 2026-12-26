@@ -183,6 +183,18 @@ pub struct Settings {
     pub bold_keys: bool,
     /// Pixels; zero for the default size.
     pub grid_font_size: u32,
+    /// The editor of queries: font family (empty for the theme's) and size in pixels.
+    pub editor_font: String,
+    pub editor_font_size: u32,
+    /// Spaces in a tab; zero for the default.
+    pub tab_width: u32,
+    pub hard_tabs: bool,
+    pub hide_line_numbers: bool,
+    pub hide_indent_guides: bool,
+    /// New tabs do not wrap long lines.
+    pub no_wrap: bool,
+    /// New tabs show the spaces and tabs.
+    pub show_whitespace: bool,
     #[serde(flatten)]
     pub other: Map<String, Json>,
 }

@@ -1142,6 +1142,35 @@ fn manage_data_structure_and_server(cx: &mut TestAppContext) {
     assert_eq!(tabs(cx), 1);
     cx.simulate_keystrokes("ctrl-y");
     assert_eq!(tabs(cx), 2);
+    // The editor options reach the tabs there are, and those made afterwards.
+    let editor = Settings {
+        no_wrap: true,
+        show_whitespace: true,
+        tab_width: 4,
+        ..settings.clone()
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.apply_settings(editor.clone(), window, cx)
+        })
+    });
+    cx.simulate_keystrokes("ctrl-y");
+    cx.read(|cx| {
+        let this = workspace.read(cx);
+        assert_eq!(this.tabs.len(), 3);
+        for tab in &this.tabs {
+            let view = tab.view.read(cx);
+            assert!(!view.wrap && view.whitespace);
+        }
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.apply_settings(settings.clone(), window, cx)
+        })
+    });
+    cx.read(|cx| {
+        assert!(workspace.read(cx).tabs.iter().all(|t| t.view.read(cx).wrap));
+    });
     crate::settings::apply_language(&Settings {
         language: "en".into(),
         ..Default::default()

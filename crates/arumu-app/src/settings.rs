@@ -166,6 +166,14 @@ pub struct SettingsDialog {
     zebra: bool,
     bold_keys: bool,
     grid_font_size: Entity<InputState>,
+    editor_font: Entity<InputState>,
+    editor_font_size: Entity<InputState>,
+    tab_width: Entity<InputState>,
+    hard_tabs: bool,
+    line_numbers: bool,
+    indent_guides: bool,
+    wrap: bool,
+    whitespace: bool,
     /// In the order of `configured`.
     hotkeys: [Entity<InputState>; 4],
     pub message: Option<SharedString>,
@@ -196,7 +204,26 @@ impl SettingsDialog {
                 grid_font_size.to_string()
             })
         });
+        let number = |value: u32, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                InputState::new(window, cx).default_value(if value == 0 {
+                    String::new()
+                } else {
+                    value.to_string()
+                })
+            })
+        };
+        let editor_font = settings.editor_font.clone();
+        let editor_font = cx.new(|cx| InputState::new(window, cx).default_value(editor_font));
         SettingsDialog {
+            editor_font,
+            editor_font_size: number(settings.editor_font_size, window, cx),
+            tab_width: number(settings.tab_width, window, cx),
+            hard_tabs: settings.hard_tabs,
+            line_numbers: !settings.hide_line_numbers,
+            indent_guides: !settings.hide_indent_guides,
+            wrap: !settings.no_wrap,
+            whitespace: settings.show_whitespace,
             null_color: position(&NULL_COLORS, &settings.null_color),
             date_format: position(&DATE_FORMATS, &settings.date_format),
             thousands: settings.thousands,
@@ -242,6 +269,18 @@ impl SettingsDialog {
             .ok()
             .filter(|n| (6..=40).contains(n))
             .unwrap_or(0);
+        let number = |input: &Entity<InputState>, range: std::ops::RangeInclusive<u32>| {
+            let text = input.read(cx).value().trim().to_owned();
+            text.parse().ok().filter(|n| range.contains(n)).unwrap_or(0)
+        };
+        settings.editor_font = self.editor_font.read(cx).value().trim().to_owned();
+        settings.editor_font_size = number(&self.editor_font_size, 6..=60);
+        settings.tab_width = number(&self.tab_width, 1..=16);
+        settings.hard_tabs = self.hard_tabs;
+        settings.hide_line_numbers = !self.line_numbers;
+        settings.hide_indent_guides = !self.indent_guides;
+        settings.no_wrap = !self.wrap;
+        settings.show_whitespace = self.whitespace;
         settings.hotkeys = Hotkeys {
             close_tab,
             execute_all,
@@ -337,6 +376,35 @@ impl Render for SettingsDialog {
                 self.bold_keys,
                 |t, on| t.bold_keys = on,
             ));
+        let editor_toggles = v_flex()
+            .gap_1()
+            .child(toggle(
+                "hard-tabs",
+                "settings.hard_tabs",
+                self.hard_tabs,
+                |t, on| t.hard_tabs = on,
+            ))
+            .child(toggle(
+                "line-numbers",
+                "settings.line_numbers",
+                self.line_numbers,
+                |t, on| t.line_numbers = on,
+            ))
+            .child(toggle(
+                "indent-guides",
+                "settings.indent_guides",
+                self.indent_guides,
+                |t, on| t.indent_guides = on,
+            ))
+            .child(toggle("wrap", "settings.wrap", self.wrap, |t, on| {
+                t.wrap = on
+            }))
+            .child(toggle(
+                "whitespace",
+                "settings.whitespace",
+                self.whitespace,
+                |t, on| t.whitespace = on,
+            ));
         let hotkeys: Vec<_> = [
             "settings.execute_all",
             "settings.execute_statement",
@@ -383,6 +451,31 @@ impl Render for SettingsDialog {
                     )
                     .child(div().w_24().child(Input::new(&self.grid_font_size))),
             )
+            .child(section("settings.editor"))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().text_sm().child(tr("settings.editor_font")))
+                    .child(div().w_48().child(Input::new(&self.editor_font))),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_sm()
+                            .child(tr("settings.editor_font_size")),
+                    )
+                    .child(div().w_24().child(Input::new(&self.editor_font_size))),
+            )
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().text_sm().child(tr("settings.tab_width")))
+                    .child(div().w_24().child(Input::new(&self.tab_width))),
+            )
+            .child(editor_toggles)
             .child(section("settings.hotkeys"))
             .children(hotkeys)
             .child(

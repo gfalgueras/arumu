@@ -9,6 +9,7 @@ use arumu_core::sql::params::{bind, literal, parameters};
 use arumu_core::sql::{Syntax, split_statements, statement_at};
 use arumu_core::storage::{HistoryEntry, Storage};
 use arumu_core::{CancelHandle, Connection, QueryOutput, StatementRun};
+use gpui::prelude::FluentBuilder as _;
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
     ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window,
@@ -18,7 +19,7 @@ use gpui_component::Selectable as _;
 use gpui_component::WindowExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState, TabSize};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::resizable::{ResizableState, resizable_panel, v_resizable};
@@ -114,7 +115,7 @@ impl QueryView {
                 cx.emit(QueryEvent::Edited);
             }
         });
-        QueryView {
+        let mut view = QueryView {
             storage: shared.storage,
             editor,
             target: shared.target,
@@ -128,14 +129,16 @@ impl QueryView {
             editor_height: shared.editor_height,
             file: None,
             keep_going: false,
-            wrap: true,
-            whitespace: false,
+            wrap: !crate::display::current().no_wrap,
+            whitespace: crate::display::current().show_whitespace,
             zoom: 0,
             asked: None,
             typed: Default::default(),
             waiting: (Vec::new(), true),
             _subscription: subscription,
-        }
+        };
+        view.apply_options(window, cx);
+        view
     }
 
     pub fn set_target(&mut self, target: Option<Target>, cx: &mut Context<Self>) {
@@ -319,6 +322,29 @@ impl QueryView {
             editor.replace(formatted, window, cx);
             editor.set_selected_range(end..end, cx);
         });
+    }
+
+    /// Gives the editor what the settings say: tabs, line numbers, guides, wrapping, spaces.
+    pub(crate) fn apply_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = crate::display::current();
+        let tab = TabSize {
+            tab_size: if options.tab_width == 0 {
+                TabSize::default().tab_size
+            } else {
+                options.tab_width as usize
+            },
+            hard_tabs: options.hard_tabs,
+        };
+        (self.wrap, self.whitespace) = (!options.no_wrap, options.show_whitespace);
+        let (wrap, whitespace) = (self.wrap, self.whitespace);
+        self.editor.update(cx, |editor, cx| {
+            editor.set_tab_size(tab, cx);
+            editor.set_line_number(!options.hide_line_numbers, window, cx);
+            editor.set_indent_guides(!options.hide_indent_guides, window, cx);
+            editor.set_soft_wrap(wrap, window, cx);
+            editor.set_show_whitespaces(whitespace, window, cx);
+        });
+        cx.notify();
     }
 
     pub(crate) fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -717,10 +743,18 @@ impl Render for QueryView {
                 }))
         });
 
+        let options = crate::display::current();
+        let size = match options.editor_font_size {
+            0 => cx.theme().mono_font_size,
+            size => px(size as f32),
+        };
         let editor = div().size_full().px_2().child(
             Editor::new(&self.editor)
                 .h_full()
-                .text_size(cx.theme().mono_font_size + px(self.zoom as f32)),
+                .when(!options.editor_font.is_empty(), |editor| {
+                    editor.font_family(options.editor_font.clone())
+                })
+                .text_size(size + px(self.zoom as f32)),
         );
         let results = v_flex()
             .size_full()

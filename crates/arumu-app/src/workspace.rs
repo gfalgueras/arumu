@@ -838,6 +838,10 @@ impl Workspace {
         }
         settings::apply_language(&new);
         crate::display::set(&new);
+        for tab in &self.tabs {
+            tab.view
+                .update(cx, |view, cx| view.apply_options(window, cx));
+        }
         settings::apply_theme(&new.theme, Some(window), cx);
         settings::bind_keys(Some(&self.settings.hotkeys), &new.hotkeys, cx);
         self.settings = new;

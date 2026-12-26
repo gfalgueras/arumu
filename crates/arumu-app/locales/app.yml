@@ -338,3 +338,12 @@ settings.row_numbers: { en: Row numbers, es: Números de fila, ca: Números de f
 settings.zebra: { en: Alternate row colours, es: Alternar el color de las filas, ca: Alterna el color de les files, fr: Alterner la couleur des lignes }
 settings.bold_keys: { en: Primary key columns in bold, es: Columnas de clave primaria en negrita, ca: Columnes de clau primària en negreta, fr: Colonnes de clé primaire en gras }
 settings.grid_font_size: { en: "Grid font size (px, empty for default)", es: "Tamaño de letra de la rejilla (px, vacío por defecto)", ca: "Mida de lletra de la graella (px, buit per defecte)", fr: "Taille de police de la grille (px, vide par défaut)" }
+settings.editor: { en: Query editor, es: Editor de consultas, ca: Editor de consultes, fr: Éditeur de requêtes }
+settings.editor_font: { en: Font (empty for the theme's), es: "Fuente (vacío: la del tema)", ca: "Tipus de lletra (buit: el del tema)", fr: "Police (vide : celle du thème)" }
+settings.editor_font_size: { en: "Font size (px, empty for default)", es: "Tamaño de letra (px, vacío por defecto)", ca: "Mida de lletra (px, buit per defecte)", fr: "Taille de police (px, vide par défaut)" }
+settings.tab_width: { en: Spaces in a tab (empty for default), es: Espacios por tabulación (vacío por defecto), ca: Espais per tabulació (buit per defecte), fr: Espaces par tabulation (vide par défaut) }
+settings.hard_tabs: { en: Indent with tab characters, es: Sangrar con tabuladores, ca: Sagna amb tabuladors, fr: Indenter avec des tabulations }
+settings.line_numbers: { en: Line numbers, es: Números de línea, ca: Números de línia, fr: Numéros de ligne }
+settings.indent_guides: { en: Indent guides, es: Guías de sangrado, ca: Guies de sagnat, fr: Guides d'indentation }
+settings.wrap: { en: Wrap long lines in new tabs, es: Ajustar líneas largas en pestañas nuevas, ca: Ajusta les línies llargues en pestanyes noves, fr: Retour à la ligne dans les nouveaux onglets }
+settings.whitespace: { en: Show spaces and tabs in new tabs, es: Mostrar espacios y tabs en pestañas nuevas, ca: Mostra espais i tabs en pestanyes noves, fr: Afficher espaces et tabulations dans les nouveaux onglets }
