@@ -73,6 +73,7 @@ The tests have also passed against MySQL 8.4 (`caching_sha2_password`, no TLS); 
 - The statement log is always newest first, and marks `UPDATE`, `DELETE` and `INSERT` without colouring whole lines.
 - Errors are not written to a log file in `~/.arumu`.
 - There is no welcome screen.
+- Quick filters from a cell do not escape `%` and `_` in a LIKE. A new PostgreSQL database takes an encoding, not a collation, and its encoding cannot be altered. A script file (Run SQL file) stops at the first failing statement and says which.
 
 ## Status
 
@@ -95,6 +96,11 @@ Done:
 - [x] Look of the Electron app: Tailwind slate and blue palette in light and dark, One Dark in the SQL editor (`crates/arumu-app/theme.json`, loaded by `settings::install_theme`); a title bar drawn by the app where the compositor draws none (GNOME on Wayland)
 - [x] Lucide icons as in Electron (`assets.rs` adds the ones the component bundle lacks; a test checks each one loads), sidebar geometry by density with the table-size bar, underlined tabs, column types coloured by family, log badges (`look.rs`)
 - [x] Structure laid out as in Electron (`structure_view/layout.rs`): columns card with toolbar (add after the selected column, move up/down, CREATE and ALTER pills that show or copy the SQL), table with length, signedness, key (PRI/UNI/MUL), expression and virtuality; rows tinted green (new) or amber (changed or moved) from the pending changes; resizable card with Indexes, Foreign keys and Maintenance tabs, where the server's answer stays in a Result area
+- [x] HeidiSQL features, one commit each (list and what is left: [heidisql-gap.md](heidisql-gap.md)):
+  - Tree menu (`tree_menu.rs`) with connect, copy name and CREATE, create/alter/drop database, new/rename/duplicate/empty/drop table; views, routines, triggers and events listed with their definition and drop (`Admin::objects`); Run SQL file with progress (`run_file.rs`, the engines count finished statements on `CancelHandle`); Export as SQL (`export_db.rs`, `transfer::dump`); Generate SELECT/INSERT/UPDATE/DELETE into a new tab
+  - Grid: mark rows with Ctrl/Shift and delete them together, copy rows as CSV/TSV/JSON/HTML/XML/Markdown/SQL/LaTeX/Wiki/PHP (`format.rs`), duplicate row, filter by a cell's value, choose columns to show, Ctrl+F in the rows
+  - SQL editor: Ctrl+/ comment, Ctrl+Shift+F format (`sql/edit.rs`), open and save `.sql` files
+  - Structure: table options (engine, row format, collation, comment, auto-increment; the comment on PostgreSQL), column default by kind and ON UPDATE (`default_kind.rs`)
 - [x] RPM and DEB packages; CI workflow
 
 Pending:
