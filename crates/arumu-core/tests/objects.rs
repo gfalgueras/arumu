@@ -77,6 +77,69 @@ async fn databases(driver: &Connection) {
         .await
         .unwrap();
     assert!(!driver.databases().await.unwrap().contains(&name.to_owned()));
+    copies(driver, driver, ("arumu_copy_a", "arumu_copy_b")).await;
+}
+
+/// A table with rows goes from one database to another, structure first and then the rows.
+async fn copies(source: &Connection, target: &Connection, (from, to): (&str, &str)) {
+    for (driver, name) in [(source, from), (target, to)] {
+        if driver.can_manage_databases() {
+            let _ = run(driver, None, vec![driver.drop_database_sql(name).unwrap()]).await;
+            run(
+                driver,
+                None,
+                vec![driver.create_database_sql(name, None, None).unwrap()],
+            )
+            .await
+            .unwrap();
+        }
+    }
+    run(
+        source,
+        Some(from),
+        vec![
+            "CREATE TABLE pets (id INTEGER PRIMARY KEY, name VARCHAR(20) NOT NULL)".into(),
+            "INSERT INTO pets VALUES (1, 'rex'), (2, 'it''s')".into(),
+        ],
+    )
+    .await
+    .unwrap();
+    let rows = transfer::copy_table_to(source, from, "pets", target, to, true)
+        .await
+        .unwrap();
+    assert_eq!(rows, 2);
+    let page = target
+        .table_data(&TableQuery {
+            database: to.into(),
+            table: "pets".into(),
+            limit: 10,
+            offset: 0,
+            sort: vec![],
+            filter: String::new(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(page.total, 2);
+    assert!(
+        page.data
+            .rows
+            .iter()
+            .any(|r| matches!(&r[1], Value::Text(t) if &**t == "it's"))
+    );
+    // The structure came along, and the name is taken now.
+    assert_eq!(target.columns(to, "pets").await.unwrap().len(), 2);
+    assert!(
+        transfer::copy_table_to(source, from, "pets", target, to, false)
+            .await
+            .is_err()
+    );
+    for (driver, name) in [(source, from), (target, to)] {
+        if driver.can_manage_databases() {
+            run(driver, None, vec![driver.drop_database_sql(name).unwrap()])
+                .await
+                .unwrap();
+        }
+    }
 }
 
 /// Makes each kind of object the engine has, finds it, reads its definition and drops it.
@@ -507,6 +570,23 @@ async fn tables(driver: &Connection, db: &str) {
 
     assert!(driver.rename_table_sql(db, "a", " ").is_err());
     assert!(driver.drop_table_sql(db, "").is_err());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn sqlite_copies_a_table_to_another_file() {
+    let open = |name: &str| {
+        let path = std::env::temp_dir().join(format!("arumu-{name}-{}.sqlite", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        connect(
+            "sqlite",
+            ConnectionConfig {
+                file_path: path.to_string_lossy().into_owned(),
+                ..Default::default()
+            },
+        )
+    };
+    let (source, target) = (open("copy-a").await.unwrap(), open("copy-b").await.unwrap());
+    copies(&source, &target, ("main", "main")).await;
 }
 
 #[tokio::test(flavor = "multi_thread")]

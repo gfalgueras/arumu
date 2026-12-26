@@ -11,6 +11,7 @@ use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 
+use crate::copy_table::{CopyTable, Destination};
 use crate::export_db::ExportDatabase;
 use crate::find_text::{FindText, OpenHit};
 use crate::maintenance::Maintenance;
@@ -35,6 +36,8 @@ pub(crate) enum TreeAction {
     OpenData,
     OpenStructure,
     CopyName,
+    /// Copies the table to another database or server.
+    CopyTable,
     /// Asks for text and looks for it in every table of the database.
     FindText,
     /// Lists the tables and views of a database with their rows, size, engine and dates.
@@ -94,6 +97,7 @@ impl TreeAction {
             TreeAction::CopyName => "tree.copy_name",
             TreeAction::TableDetails => "tree.table_details",
             TreeAction::FindText => "tree.find_text",
+            TreeAction::CopyTable => "tree.copy_table",
             TreeAction::InsertName => "tree.insert_name",
             TreeAction::CopyCreate => "tree.copy_create",
             TreeAction::CreateDatabase => "tree.create_database",
@@ -232,7 +236,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             vec![OpenData, OpenStructure],
             vec![CopyName, InsertName, CopyCreate],
             Template::ALL.into_iter().map(Generate).collect(),
-            vec![RenameTable, DuplicateTable],
+            vec![RenameTable, DuplicateTable, CopyTable],
             vec![TruncateTable, DropTable],
             vec![Refresh],
         ],
@@ -315,6 +319,15 @@ impl Workspace {
                     connection, name, ..
                 },
             ) => self.open_find_text(connection, name, window, cx),
+            (
+                TreeAction::CopyTable,
+                Node::Table {
+                    connection,
+                    database,
+                    name,
+                    ..
+                },
+            ) => self.open_copy_table(connection, database, name, window, cx),
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
                 self.open_server_info(name, window, cx)
             }
@@ -621,6 +634,52 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         self.open_facts(connection, true, window, cx)
+    }
+
+    /// A dialog to copy a table to a database of any open server of the same kind.
+    fn open_copy_table(
+        &mut self,
+        connection: &str,
+        database: &str,
+        table: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let driver = session.driver.clone();
+        let syntax = driver.syntax();
+        let mut names: Vec<&String> = self.sessions.keys().collect();
+        names.sort();
+        let mut destinations = Vec::new();
+        for name in names {
+            let other = &self.sessions[name];
+            if other.driver.syntax() != syntax {
+                continue;
+            }
+            for target in &other.databases {
+                // Not onto itself.
+                if name == connection && target == database {
+                    continue;
+                }
+                destinations.push(Destination {
+                    connection: name.clone(),
+                    driver: other.driver.clone(),
+                    database: target.clone(),
+                });
+            }
+        }
+        if destinations.is_empty() {
+            return notify_error(window, cx, tr("copy.nowhere"));
+        }
+        let title = format!("{} · {table}", tr("tree.copy_table"));
+        let (database, table) = (database.to_owned(), table.to_owned());
+        let view = cx.new(|cx| CopyTable::new(driver, database, table, destinations, window, cx));
+        self.copy_table = Some(view.clone());
+        window.open_dialog(cx, move |dialog, _, _| {
+            dialog.title(title.clone()).w(px(520.)).child(view.clone())
+        });
     }
 
     /// A dialog that looks for text in every table of a database, and opens the one picked.

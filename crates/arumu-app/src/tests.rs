@@ -2371,6 +2371,49 @@ fn views_routines_and_triggers_show_in_the_tree(cx: &mut TestAppContext) {
     wait(cx, "the procedure to go", |cx| {
         kinds(cx) == ["view:names", "table:people", "trigger:noted"]
     });
+    // The table goes to another database, with its rows.
+    let other = format!("{db}_copy");
+    let driver = cx.read(|cx| workspace.read(cx).sessions[&name].driver.clone());
+    execute(cx, &driver, vec![format!("CREATE DATABASE `{other}`")]);
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, _| {
+            this.sessions
+                .get_mut(&name)
+                .unwrap()
+                .databases
+                .push(other.clone())
+        })
+    });
+    let people = Node::Table {
+        connection: name.clone(),
+        database: db.clone(),
+        name: "people".into(),
+        size: 0,
+        view: false,
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&people, TreeAction::CopyTable, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    let copier = cx.read(|cx| workspace.read(cx).copy_table.clone().unwrap());
+    cx.update(|window, cx| {
+        copier.update(cx, |this, cx| {
+            this.pick(&other, window, cx);
+            this.copy(window, cx)
+        })
+    });
+    wait(cx, "the copy", |cx| {
+        cx.read(|cx| copier.read(cx).outcome.is_some())
+    });
+    cx.read(|cx| {
+        let outcome = copier.read(cx).outcome.clone().unwrap();
+        assert!(outcome.is_ok(), "{outcome:?}");
+    });
+    assert_eq!(count_rows(cx, &driver, &format!("`{other}`.`people`")), 3);
+    cx.update(|window, cx| window.close_all_dialogs(cx));
+    execute(cx, &driver, vec![format!("DROP DATABASE `{other}`")]);
     app.finish();
 }
 

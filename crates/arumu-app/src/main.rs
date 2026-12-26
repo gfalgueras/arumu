@@ -6,6 +6,7 @@ mod backend;
 mod column_type;
 mod completion;
 mod connection_form;
+mod copy_table;
 mod data_view;
 mod default_kind;
 mod display;

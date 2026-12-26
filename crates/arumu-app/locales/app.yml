@@ -362,3 +362,8 @@ find.none: { en: Not found in any table, es: No está en ninguna tabla, ca: No �
 find.columns: { en: columns hold it, es: columnas lo contienen, ca: columnes el contenen, fr: colonnes le contiennent }
 find.rows: { en: rows, es: filas, ca: files, fr: lignes }
 find.open: { en: Open, es: Abrir, ca: Obre, fr: Ouvrir }
+tree.copy_table: { en: Copy to another database…, es: Copiar a otra base de datos…, ca: Copia a una altra base de dades…, fr: Copier vers une autre base… }
+copy.target: { en: Copy to, es: Copiar a, ca: Copia a, fr: Copier vers }
+copy.copy: { en: Copy, es: Copiar, ca: Copia, fr: Copier }
+copy.done: { en: "Copied. Rows:", es: "Copiada. Filas:", ca: "Copiada. Files:", fr: "Copiée. Lignes :" }
+copy.nowhere: { en: There is no other database of the same kind of server to copy to, es: No hay otra base de datos del mismo tipo de servidor adonde copiar, ca: No hi ha cap altra base de dades del mateix tipus de servidor on copiar, fr: Aucune autre base du même type de serveur où copier }

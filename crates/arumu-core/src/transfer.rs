@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::{Dialect, Driver, Error, Result, TableQuery, Value};
+use crate::{CancelHandle, Connection, Dialect, Driver, Error, Result, TableQuery, Value};
 
 /// Rows read from a table at a time when it is written out.
 pub const EXPORT_PAGE: u64 = 1000;
@@ -215,6 +215,58 @@ async fn dump_rows<D: Driver + ?Sized>(
             )?;
         }
         let read = page.data.rows.len() as u64;
+        query.offset += read;
+        if read == 0 || query.offset >= page.total {
+            return Ok(query.offset);
+        }
+    }
+}
+
+/// Makes `table` of `database` again in `target_database` of `target`, which has to be the same
+/// kind of server, and copies its rows when asked. Returns the number of rows copied.
+pub async fn copy_table_to(
+    source: &Connection,
+    database: &str,
+    table: &str,
+    target: &Connection,
+    target_database: &str,
+    with_data: bool,
+) -> Result<u64> {
+    if source.syntax() != target.syntax() {
+        return Err(Error::Invalid(
+            "a table can only be copied to the same kind of server: the column types differ".into(),
+        ));
+    }
+    let create = source.create_statement(database, table).await?;
+    let statements: Vec<String> = crate::sql::split_statements(&create, source.syntax())
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    for run in target
+        .execute(Some(target_database), &statements, &CancelHandle::default())
+        .await?
+    {
+        run.outcome?;
+    }
+    if !with_data {
+        return Ok(0);
+    }
+    let mut query = TableQuery {
+        database: database.to_owned(),
+        table: table.to_owned(),
+        limit: EXPORT_PAGE,
+        offset: 0,
+        sort: Vec::new(),
+        filter: String::new(),
+    };
+    loop {
+        let page = source.table_data(&query).await?;
+        let read = page.data.rows.len() as u64;
+        if read > 0 {
+            target
+                .insert_rows(target_database, table, &page.data.columns, &page.data.rows)
+                .await?;
+        }
         query.offset += read;
         if read == 0 || query.offset >= page.total {
             return Ok(query.offset);
