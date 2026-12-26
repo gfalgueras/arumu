@@ -8,7 +8,7 @@ app.loading: { en: Loading…, es: Cargando…, ca: Carregant…, fr: Chargement
 conn.title_new: { en: New connection, es: Nueva conexión, ca: Nova connexió, fr: Nouvelle connexion }
 conn.title_edit: { en: Edit connection, es: Editar conexión, ca: Editar connexió, fr: Modifier la connexion }
 conn.name: { en: Name, es: Nombre, ca: Nom, fr: Nom }
-conn.host: { en: Host, es: Servidor, ca: Servidor, fr: Hôte }
+conn.host: { en: Host or socket path, es: Servidor o ruta del socket, ca: Servidor o ruta del sòcol, fr: Hôte ou chemin du socket }
 conn.port: { en: Port, es: Puerto, ca: Port, fr: Port }
 conn.user: { en: User, es: Usuario, ca: Usuari, fr: Utilisateur }
 conn.password: { en: Password, es: Contraseña, ca: Contrasenya, fr: Mot de passe }

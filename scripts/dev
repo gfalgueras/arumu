@@ -120,8 +120,10 @@ def test(args):
     if with_db:
         # A server of your own can be named instead.
         env.setdefault("ARUMU_TEST_MYSQL", f"127.0.0.1:{PORT}:arumu:arumu")
+        env.setdefault("ARUMU_TEST_MYSQL_SOCKET", f"{DB}/sock:{PORT}:arumu:arumu")
     if pg_path("pg_ctl") and pg_start() == 0:
         env.setdefault("ARUMU_TEST_PG", f"127.0.0.1:{PG_PORT}:arumu:arumu")
+        env.setdefault("ARUMU_TEST_PG_SOCKET", f"{PG}:{PG_PORT}:arumu:arumu")
     ok, problems, out = cargo(["test", "--no-fail-fast", *args], env)
     totals = [sum(map(int, n)) for n in zip(*re.findall(
         r"test result: \w+\. (\d+) passed; (\d+) failed", "\n".join(out)))] or [0, 0]
@@ -149,9 +151,18 @@ def db_up():
     return admin("mariadb-admin", "--no-defaults", f"--socket={DB}/sock", "ping").returncode == 0
 
 
+def db_users():
+    """The test user, for the network address and for the socket."""
+    made = client("CREATE USER IF NOT EXISTS 'arumu'@'127.0.0.1' IDENTIFIED BY 'arumu';"
+                  "CREATE USER IF NOT EXISTS 'arumu'@'localhost' IDENTIFIED BY 'arumu';"
+                  "GRANT ALL ON *.* TO 'arumu'@'127.0.0.1';GRANT ALL ON *.* TO 'arumu'@'localhost'")
+    print(made.stderr.strip(), end="")
+    return made.returncode
+
+
 def db_start():
     if db_up():
-        return 0
+        return db_users()
     DB.mkdir(parents=True, exist_ok=True)
     DB.chmod(0o700)
     if not (DB / "data").exists():
@@ -166,10 +177,7 @@ def db_start():
                      stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(200):
         if db_up():
-            made = client("CREATE USER IF NOT EXISTS 'arumu'@'127.0.0.1' IDENTIFIED BY 'arumu';"
-                          "GRANT ALL ON *.* TO 'arumu'@'127.0.0.1'")
-            print(made.stderr.strip(), end="")
-            return made.returncode
+            return db_users()
         time.sleep(0.2)
     print(f"database did not start, see {DB.relative_to(ROOT)}/error.log")
     return 1

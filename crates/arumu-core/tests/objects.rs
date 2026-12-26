@@ -790,3 +790,25 @@ async fn postgres_limits() {
     )
     .await;
 }
+
+/// Connecting through a Unix socket, named as a path in place of the host.
+async fn through_a_socket(engine: &str, variable: &str) {
+    let Some(config) = config_of(variable) else {
+        eprintln!("skipped: {variable} is not set");
+        return;
+    };
+    assert!(config.host.starts_with('/'), "{}", config.host);
+    let driver = connect(engine, config).await.unwrap();
+    assert_eq!(first_cell(&driver, "SELECT 1 + 1").await.unwrap(), "2");
+    assert!(!driver.databases().await.unwrap().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_through_a_socket() {
+    through_a_socket("mysql", "ARUMU_TEST_MYSQL_SOCKET").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_through_a_socket() {
+    through_a_socket("postgres", "ARUMU_TEST_PG_SOCKET").await;
+}

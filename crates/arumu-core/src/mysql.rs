@@ -66,11 +66,13 @@ impl MySqlDriver {
         let opts = OptsBuilder::default()
             .ip_or_hostname(c.host.clone())
             .tcp_port(c.port)
+            // A host that is a path is a Unix socket.
+            .socket(c.host.starts_with('/').then(|| c.host.clone()))
             .user(Some(c.user.clone()))
             .pass(Some(c.password.clone()))
             .db_name(database)
             // The host name the user typed must not be swapped for a Unix socket.
-            .prefer_socket(false)
+            .prefer_socket(c.host.starts_with('/'))
             .init(crate::timeout::startup_statements(
                 &c.startup,
                 Syntax::MySql,

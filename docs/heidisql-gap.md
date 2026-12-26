@@ -92,7 +92,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 
 - [ ] F1. SSL/TLS options (MySQL, PostgreSQL)
 - [ ] F2. SSH tunnel
-- [ ] F3. Unix socket (MySQL) and named pipe
+- [x] F3. Unix socket (MySQL, PostgreSQL): a host that is a path (named pipes are Windows only)
 - [x] F4. Connection timeout, query timeout and TCP keep-alive (PostgreSQL)
 - [ ] F5. Compression and extra connection options (MySQL)
 - [x] F6. Startup script run on each connection that opens
