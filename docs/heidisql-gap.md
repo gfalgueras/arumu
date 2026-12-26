@@ -28,7 +28,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 
 ## B. Table structure
 
-- [ ] B1. Table options: engine, row format, collation, comment, auto-increment (MySQL)
+- [x] B1. Table options: engine, row format, collation, comment, auto-increment (MySQL; comment on PostgreSQL)
 - [ ] B2. Column default kinds: none, NULL, text, expression, and ON UPDATE CURRENT_TIMESTAMP
 - [ ] B3. Check constraints (list, add, drop) on MySQL 8 and PostgreSQL
 - [ ] B4. Index method (BTREE/HASH), index column length and sort order

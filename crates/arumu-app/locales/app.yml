@@ -234,3 +234,10 @@ data.columns: { en: Columns, es: Columnas, ca: Columnes, fr: Colonnes }
 data.find: { en: Find in the rows…, es: Buscar en las filas…, ca: Cercar a les files…, fr: Chercher dans les lignes… }
 data.find_none: { en: No matches, es: Sin coincidencias, ca: Sense coincidències, fr: Aucun résultat }
 data.find_count: { en: "%{at} of %{count}", es: "%{at} de %{count}", ca: "%{at} de %{count}", fr: "%{at} sur %{count}" }
+schema.options: { en: Options, es: Opciones, ca: Opcions, fr: Options }
+schema.edit_options: { en: Edit options, es: Editar opciones, ca: Editar opcions, fr: Modifier les options }
+schema.option_engine: { en: Engine, es: Motor, ca: Motor, fr: Moteur }
+schema.option_row_format: { en: Row format, es: Formato de fila, ca: Format de fila, fr: Format de ligne }
+schema.option_collation: { en: Collation, es: Cotejamiento, ca: Ordenació, fr: Collation }
+schema.option_comment: { en: Comment, es: Comentario, ca: Comentari, fr: Commentaire }
+schema.option_auto_increment: { en: Auto-increment, es: Auto-incremento, ca: Auto-increment, fr: Auto-incrément }

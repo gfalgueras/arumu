@@ -13,7 +13,7 @@ use tokio_postgres::types::private::BytesMut;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
-use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TypeFamily};
+use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
     Admin, CancelHandle, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver, Error,
@@ -736,7 +736,7 @@ impl Admin for PostgresDriver {
 
     fn schema_change_sql(
         &self,
-        _database: &str,
+        database: &str,
         table: &str,
         change: &SchemaChange,
     ) -> Result<Vec<String>> {
@@ -834,6 +834,9 @@ impl Admin for PostgresDriver {
             SchemaChange::DropForeignKey(name) => {
                 vec![format!("{alter} DROP CONSTRAINT {}", ident(name))]
             }
+            SchemaChange::SetOptions { old, new } => {
+                crate::sql::objects::table_options(self, database, table, old, new)?
+            }
         };
         // All or nothing: DDL is transactional here.
         if statements.len() == 1 {
@@ -843,6 +846,18 @@ impl Admin for PostgresDriver {
         wrapped.extend(statements);
         wrapped.push("COMMIT".into());
         Ok(wrapped)
+    }
+
+    async fn table_options(&self, database: &str, table: &str) -> Result<Option<TableOptions>> {
+        let sql = format!(
+            "SELECT coalesce(obj_description({}, 'pg_class'), '')",
+            self.regclass(table)
+        );
+        let rows = self.catalog(database, &sql).await?;
+        Ok(rows.first().map(|row| TableOptions {
+            comment: Some(text(row.first())),
+            ..Default::default()
+        }))
     }
 
     async fn completions(&self, database: &str) -> Result<Vec<(String, Vec<String>)>> {

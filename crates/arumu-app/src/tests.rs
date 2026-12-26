@@ -700,6 +700,48 @@ fn manage_data_structure_and_server(cx: &mut TestAppContext) {
         })
     });
 
+    // The options of the table show, and a change to them is prepared, shown and applied.
+    let options = cx.read(|cx| structure.read(cx).structure.options.clone());
+    let old = options.expect("MariaDB has options on a table");
+    assert!(old.engine.is_some() && old.comment.is_some());
+    let new = arumu_core::TableOptions {
+        comment: Some("people of the test".into()),
+        ..old.clone()
+    };
+    cx.update(|window, cx| {
+        structure.update(cx, |this, cx| {
+            this.request(&[SchemaChange::SetOptions { old, new }], window, cx)
+        })
+    });
+    assert_eq!(cx.read(|cx| structure.read(cx).pending_count()), 1);
+    assert_eq!(
+        cx.read(|cx| structure
+            .read(cx)
+            .structure
+            .options
+            .clone()
+            .unwrap()
+            .comment),
+        Some("people of the test".to_owned())
+    );
+    cx.update(|window, cx| structure.update(cx, |this, cx| this.apply(window, cx)));
+    wait(cx, "the options to be saved", |cx| {
+        cx.read(|cx| {
+            let structure = structure.read(cx);
+            !structure.loading && structure.pending_count() == 0
+        })
+    });
+    assert_eq!(
+        cx.read(|cx| structure
+            .read(cx)
+            .structure
+            .options
+            .clone()
+            .unwrap()
+            .comment),
+        Some("people of the test".to_owned())
+    );
+
     // Server views.
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| this.activate(View::Processes, window, cx))

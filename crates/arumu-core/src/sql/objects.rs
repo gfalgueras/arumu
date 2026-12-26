@@ -3,7 +3,7 @@
 //! between engines are in one place.
 
 use super::Syntax;
-use crate::admin::ColumnInfo;
+use crate::admin::{ColumnInfo, TableOptions};
 use crate::driver::Dialect;
 use crate::error::{Error, Result};
 use crate::types::{DbObject, ObjectKind};
@@ -317,6 +317,71 @@ pub fn copy_table<D: Dialect + ?Sized>(
     Ok(statements)
 }
 
+/// The statements that take a table's options from `old` to `new`, for those that differ.
+pub fn table_options<D: Dialect + ?Sized>(
+    dialect: &D,
+    database: &str,
+    table: &str,
+    old: &TableOptions,
+    new: &TableOptions,
+) -> Result<Vec<String>> {
+    named("a table", table)?;
+    let name = qualified(dialect, database, table);
+    match dialect.syntax() {
+        Syntax::MySql => {
+            let mut clauses = Vec::new();
+            if new.engine != old.engine
+                && let Some(engine) = &new.engine
+            {
+                clauses.push(format!("ENGINE={}", word(engine)?));
+            }
+            if new.row_format != old.row_format
+                && let Some(format) = &new.row_format
+            {
+                let format = format.trim().to_ascii_uppercase();
+                if !crate::admin::ROW_FORMATS.contains(&format.as_str()) {
+                    return Err(Error::Invalid(format!("not a row format: {format}")));
+                }
+                clauses.push(format!("ROW_FORMAT={format}"));
+            }
+            if new.collation != old.collation
+                && let Some(collation) = &new.collation
+            {
+                clauses.push(format!("COLLATE={}", word(collation)?));
+            }
+            if new.comment != old.comment
+                && let Some(comment) = &new.comment
+            {
+                clauses.push(format!("COMMENT={}", dialect.escape_literal(comment)));
+            }
+            if new.auto_increment != old.auto_increment
+                && let Some(next) = new.auto_increment
+            {
+                clauses.push(format!("AUTO_INCREMENT={next}"));
+            }
+            Ok(if clauses.is_empty() {
+                Vec::new()
+            } else {
+                vec![format!("ALTER TABLE {name} {}", clauses.join(", "))]
+            })
+        }
+        Syntax::Postgres => Ok(match &new.comment {
+            Some(comment) if new.comment != old.comment => {
+                let value = if comment.is_empty() {
+                    "NULL".to_owned()
+                } else {
+                    dialect.escape_literal(comment)
+                };
+                vec![format!("COMMENT ON TABLE {name} IS {value}")]
+            }
+            _ => Vec::new(),
+        }),
+        Syntax::Sqlite => Err(Error::Invalid(
+            "SQLite tables have no options to change".into(),
+        )),
+    }
+}
+
 /// A statement to start from, which the person completes in the editor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Template {
@@ -451,6 +516,56 @@ mod tests {
             primary_key: key,
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn changes_only_the_options_that_differ() {
+        let old = TableOptions {
+            engine: Some("InnoDB".into()),
+            row_format: Some("DYNAMIC".into()),
+            collation: Some("utf8mb4_general_ci".into()),
+            comment: Some(String::new()),
+            auto_increment: Some(5),
+        };
+        let mysql = Quoting(Syntax::MySql);
+        let change = |new: &TableOptions| table_options(&mysql, "db", "t", &old, new);
+        assert_eq!(change(&old).unwrap(), Vec::<String>::new());
+        let new = TableOptions {
+            engine: Some("MyISAM".into()),
+            comment: Some("it's".into()),
+            auto_increment: Some(100),
+            ..old.clone()
+        };
+        assert_eq!(
+            change(&new).unwrap(),
+            ["ALTER TABLE `db`.`t` ENGINE=MyISAM, COMMENT='it's', AUTO_INCREMENT=100"]
+        );
+        // A name that is more than one word, or a row format that is not one, is refused.
+        let bad = TableOptions {
+            engine: Some("x; DROP".into()),
+            ..old.clone()
+        };
+        assert!(change(&bad).is_err());
+        let bad = TableOptions {
+            row_format: Some("huge".into()),
+            ..old.clone()
+        };
+        assert!(change(&bad).is_err());
+        // PostgreSQL has the comment alone, and SQLite nothing.
+        let pg = Quoting(Syntax::Postgres);
+        let old = TableOptions {
+            comment: Some("a".into()),
+            ..Default::default()
+        };
+        let new = TableOptions {
+            comment: Some(String::new()),
+            ..Default::default()
+        };
+        assert_eq!(
+            table_options(&pg, "db", "t", &old, &new).unwrap(),
+            ["COMMENT ON TABLE `public`.`t` IS NULL"]
+        );
+        assert!(table_options(&Quoting(Syntax::Sqlite), "db", "t", &old, &new).is_err());
     }
 
     #[test]

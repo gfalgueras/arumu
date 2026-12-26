@@ -193,6 +193,48 @@ async fn tables(driver: &Connection, db: &str) {
         .await
         .unwrap();
 
+    // The options of a table are read and changed where the engine has any.
+    match driver.table_options(db, "pets").await.unwrap() {
+        None => {
+            let options = TableOptions::default();
+            assert!(
+                driver
+                    .schema_change_sql(
+                        db,
+                        "pets",
+                        &SchemaChange::SetOptions {
+                            old: options.clone(),
+                            new: options,
+                        }
+                    )
+                    .is_err()
+            );
+        }
+        Some(old) => {
+            let mut new = old.clone();
+            new.comment = Some("a 'quoted' note".into());
+            if old.engine.is_some() {
+                new.collation = Some("utf8mb4_bin".into());
+                new.row_format = Some("COMPACT".into());
+            }
+            let change = SchemaChange::SetOptions {
+                old: old.clone(),
+                new: new.clone(),
+            };
+            go(driver.schema_change_sql(db, "pets", &change).unwrap())
+                .await
+                .unwrap();
+            let now = driver.table_options(db, "pets").await.unwrap().unwrap();
+            assert_eq!(now.comment, new.comment);
+            if old.engine.is_some() {
+                assert_eq!(now.collation, new.collation);
+                assert_eq!(now.row_format, new.row_format);
+                assert_eq!(now.engine, old.engine);
+            }
+        }
+    }
+    let _ = driver.engines().await.unwrap();
+
     // A script reports how far it got, and stops at the statement that fails.
     let handle = CancelHandle::default();
     let script: Vec<String> = ["SELECT 1", "SELECT 2", "SELEC nope", "SELECT 4"]

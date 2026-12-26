@@ -1,8 +1,8 @@
 //! Dialogs that describe one change to a table.
 
-use arumu_core::admin::FOREIGN_KEY_RULES;
+use arumu_core::admin::{FOREIGN_KEY_RULES, ROW_FORMATS};
 use arumu_core::{
-    ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position, SchemaChange, TypeFamily,
+    ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position, SchemaChange, TableOptions, TypeFamily,
 };
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
@@ -531,6 +531,142 @@ impl Render for ForeignKeyForm {
                     .child(field("schema.on_update", Select::new(&self.on_update)).flex_1())
                     .child(field("schema.on_delete", Select::new(&self.on_delete)).flex_1()),
             )
+            .child(save_button(cx, Self::submit))
+    }
+}
+
+/// The options of a table as a whole: the ones the engine has are the ones shown.
+pub struct TableOptionsForm {
+    original: TableOptions,
+    engines: Vec<SharedString>,
+    engine: Choice,
+    row_format: Choice,
+    collations: Vec<SharedString>,
+    collation: Choice,
+    comment: Entity<InputState>,
+    auto_increment: Entity<InputState>,
+}
+
+impl EventEmitter<Submitted> for TableOptionsForm {}
+
+/// `options` with `current` in it, even if the server does not list it, and where it is.
+fn with_current(options: Vec<String>, current: Option<&str>) -> (Vec<SharedString>, usize) {
+    let mut options: Vec<SharedString> = options.into_iter().map(SharedString::from).collect();
+    let at = current.map(|c| {
+        options
+            .iter()
+            .position(|o| o.eq_ignore_ascii_case(c))
+            .unwrap_or_else(|| {
+                options.insert(0, SharedString::from(c.to_owned()));
+                0
+            })
+    });
+    (options, at.unwrap_or(0))
+}
+
+impl TableOptionsForm {
+    pub fn new(
+        original: TableOptions,
+        engines: Vec<String>,
+        collations: Vec<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let (engines, engine_at) = with_current(engines, original.engine.as_deref());
+        let (collations, collation_at) = with_current(collations, original.collation.as_deref());
+        let (formats, format_at) = with_current(
+            ROW_FORMATS.map(String::from).to_vec(),
+            original.row_format.as_deref(),
+        );
+        TableOptionsForm {
+            engine: choice(engines.clone(), engine_at, window, cx),
+            engines,
+            row_format: choice(formats, format_at, window, cx),
+            collation: choice(collations.clone(), collation_at, window, cx),
+            collations,
+            comment: input(original.comment.as_deref().unwrap_or(""), window, cx),
+            auto_increment: input(
+                &original
+                    .auto_increment
+                    .map_or(String::new(), |n| n.to_string()),
+                window,
+                cx,
+            ),
+            original,
+        }
+    }
+
+    fn submit(&mut self, cx: &mut Context<Self>) {
+        let mut new = self.original.clone();
+        if new.engine.is_some() {
+            new.engine = self
+                .engines
+                .get(selected(&self.engine, cx))
+                .map(|e| e.to_string());
+        }
+        if new.row_format.is_some() {
+            new.row_format = ROW_FORMATS
+                .get(selected(&self.row_format, cx))
+                .map(|f| (*f).to_owned())
+                .or(new.row_format);
+        }
+        if new.collation.is_some() {
+            new.collation = self
+                .collations
+                .get(selected(&self.collation, cx))
+                .map(|c| c.to_string());
+        }
+        if new.comment.is_some() {
+            new.comment = Some(self.comment.read(cx).value().to_string());
+        }
+        if new.auto_increment.is_some() {
+            // What is not a number leaves the counter as it was.
+            let typed = self.auto_increment.read(cx).value();
+            new.auto_increment = typed.trim().parse().ok().or(new.auto_increment);
+        }
+        let changes = if new == self.original {
+            Vec::new()
+        } else {
+            vec![SchemaChange::SetOptions {
+                old: self.original.clone(),
+                new,
+            }]
+        };
+        cx.emit(Submitted(changes));
+    }
+}
+
+impl Render for TableOptionsForm {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let has = &self.original;
+        v_flex()
+            .gap_3()
+            .children(
+                has.engine
+                    .is_some()
+                    .then(|| field("schema.option_engine", Select::new(&self.engine))),
+            )
+            .children(
+                has.row_format
+                    .is_some()
+                    .then(|| field("schema.option_row_format", Select::new(&self.row_format))),
+            )
+            .children(
+                has.collation
+                    .is_some()
+                    .then(|| field("schema.option_collation", Select::new(&self.collation))),
+            )
+            .children(
+                has.comment
+                    .is_some()
+                    .then(|| field("schema.option_comment", Input::new(&self.comment))),
+            )
+            .children(has.auto_increment.is_some().then(|| {
+                field(
+                    "schema.option_auto_increment",
+                    Input::new(&self.auto_increment),
+                )
+            }))
             .child(save_button(cx, Self::submit))
     }
 }

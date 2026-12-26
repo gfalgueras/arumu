@@ -5,7 +5,7 @@
 use arumu_core::sql::Syntax;
 use arumu_core::{
     CancelHandle, ColumnInfo, Connection, ForeignKey, IndexInfo, IndexKind, Position, Result,
-    SchemaChange,
+    SchemaChange, TableOptions,
 };
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, ParentElement as _, SharedString, Subscription,
@@ -14,7 +14,7 @@ use gpui::{
 use gpui_component::WindowExt as _;
 use gpui_component::resizable::ResizableState;
 
-use crate::structure_forms::{ColumnForm, ForeignKeyForm, IndexForm, Submitted};
+use crate::structure_forms::{ColumnForm, ForeignKeyForm, IndexForm, Submitted, TableOptionsForm};
 use crate::ui::{confirm, notify_error};
 use crate::{backend, tr};
 
@@ -34,6 +34,8 @@ pub(crate) struct Structure {
     pub(crate) columns: Vec<ColumnInfo>,
     pub(crate) indexes: Vec<IndexInfo>,
     pub(crate) foreign_keys: Vec<ForeignKey>,
+    /// What the engine lets be set on the table as a whole, if anything.
+    pub(crate) options: Option<TableOptions>,
     create: String,
 }
 
@@ -72,6 +74,7 @@ async fn read(driver: &Connection, database: &str, table: &str) -> Result<Struct
         columns: driver.columns(database, table).await?,
         indexes: driver.indexes(database, table).await?,
         foreign_keys: driver.foreign_keys(database, table).await?,
+        options: driver.table_options(database, table).await?,
         create: driver.create_statement(database, table).await?,
     })
 }
@@ -164,6 +167,11 @@ impl StructureView {
                 &mut structure.indexes,
                 &mut structure.foreign_keys,
             );
+        }
+        for pending in &self.pending {
+            if let SchemaChange::SetOptions { new, .. } = &pending.change {
+                structure.options = Some(new.clone());
+            }
         }
         self.structure = structure;
         let count = self.structure.columns.len();
@@ -394,6 +402,43 @@ impl StructureView {
         window.open_dialog(cx, move |dialog, _, _| {
             dialog.title(title.clone()).w(px(560.)).child(form.clone())
         });
+    }
+
+    /// Reads what the options can be chosen from, and asks for them.
+    fn edit_options(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (Some(source), Some(options)) = (&self.source, self.structure.options.clone()) else {
+            return;
+        };
+        let driver = source.driver.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let (listing, other) = (driver.clone(), driver);
+            // Without the lists the form still shows what the table has now.
+            let engines = backend::run(async move { listing.engines().await })
+                .await
+                .unwrap_or_default();
+            let collations = backend::run(async move { other.collations().await })
+                .await
+                .unwrap_or_default()
+                .into_iter()
+                .map(|c| c.name)
+                .collect();
+            let _ = this.update_in(cx, |this, window, cx| {
+                let form =
+                    cx.new(|cx| TableOptionsForm::new(options, engines, collations, window, cx));
+                this.form_subscription = Some(cx.subscribe_in(
+                    &form,
+                    window,
+                    |this, _, change: &Submitted, window, cx| this.submitted(change, window, cx),
+                ));
+                window.open_dialog(cx, move |dialog, _, _| {
+                    dialog
+                        .title(tr("schema.edit_options"))
+                        .w(px(480.))
+                        .child(form.clone())
+                });
+            });
+        })
+        .detach();
     }
 
     fn edit_foreign_key(

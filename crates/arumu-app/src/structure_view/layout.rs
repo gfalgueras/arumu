@@ -886,15 +886,56 @@ impl StructureView {
         rows
     }
 
-    /// The card under the columns: tabs for indexes, foreign keys and maintenance.
+    /// What the table has set as a whole, a line to each option the engine has.
+    fn render_options(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let Some(options) = &self.structure.options else {
+            return Vec::new();
+        };
+        let none = SharedString::from("—");
+        let shown = |value: Option<String>| match value.filter(|v| !v.is_empty()) {
+            Some(value) => SharedString::from(value),
+            None => none.clone(),
+        };
+        let entries = [
+            ("schema.option_engine", options.engine.clone()),
+            ("schema.option_row_format", options.row_format.clone()),
+            ("schema.option_collation", options.collation.clone()),
+            ("schema.option_comment", options.comment.clone()),
+            (
+                "schema.option_auto_increment",
+                options.auto_increment.map(|n| n.to_string()),
+            ),
+        ];
+        let muted = cx.theme().muted_foreground;
+        entries
+            .into_iter()
+            .filter(|(_, value)| value.is_some())
+            .map(|(label, value)| {
+                Self::line(
+                    vec![
+                        cell(220., div().text_color(muted).child(tr(label))),
+                        rest(div().child(shown(value))),
+                    ],
+                    cx,
+                )
+            })
+            .collect()
+    }
+
+    /// The card under the columns: tabs for indexes, foreign keys, maintenance and options.
     fn render_tabs_card(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let theme = cx.theme().clone();
-        let tabs = [
+        let mut tabs = vec![
             ("schema.indexes", self.structure.indexes.len()),
             ("schema.foreign_keys", self.structure.foreign_keys.len()),
             ("schema.maintenance", 0),
         ];
-        let add = match self.section {
+        // Where the engine has options to set, they have a tab of their own.
+        if self.structure.options.is_some() {
+            tabs.push(("schema.options", 0));
+        }
+        let section = self.section.min(tabs.len() - 1);
+        let add = match section {
             0 => Some(
                 Button::new("add-index")
                     .ghost()
@@ -915,16 +956,26 @@ impl StructureView {
                         cx.listener(|this, _, window, cx| this.edit_foreign_key(None, window, cx)),
                     ),
             ),
+            3 => Some(
+                Button::new("edit-options")
+                    .ghost()
+                    .xsmall()
+                    .icon(KitIcon::Pencil)
+                    .label(tr("schema.edit_options"))
+                    .text_color(theme.link)
+                    .on_click(cx.listener(|this, _, window, cx| this.edit_options(window, cx))),
+            ),
             _ => None,
         };
-        let rows = match self.section {
+        let rows = match section {
             0 => self.render_indexes(cx),
             1 => self.render_foreign_keys(cx),
-            _ => self.render_maintenance(cx),
+            2 => self.render_maintenance(cx),
+            _ => self.render_options(cx),
         };
         let bar = TabBar::new("structure-tabs")
             .underline()
-            .selected_index(self.section)
+            .selected_index(section)
             .children(tabs.iter().enumerate().map(|(index, (label, count))| {
                 let text = if *count > 0 {
                     format!("{} ({count})", tr(label))

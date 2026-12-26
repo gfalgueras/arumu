@@ -76,6 +76,27 @@ pub const FOREIGN_KEY_RULES: [&str; 5] = [
     "SET DEFAULT",
 ];
 
+/// The options of a table as a whole. `None` is what the engine does not have.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct TableOptions {
+    pub engine: Option<String>,
+    pub row_format: Option<String>,
+    pub collation: Option<String>,
+    pub comment: Option<String>,
+    /// The next value of the counting column, where the table has one.
+    pub auto_increment: Option<u64>,
+}
+
+/// The row formats MySQL knows, for choosing one.
+pub const ROW_FORMATS: [&str; 6] = [
+    "DEFAULT",
+    "DYNAMIC",
+    "COMPACT",
+    "REDUNDANT",
+    "COMPRESSED",
+    "FIXED",
+];
+
 /// Where to put a column; engines that cannot reorder ignore it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Position {
@@ -101,6 +122,11 @@ pub enum SchemaChange {
     DropIndex(IndexInfo),
     AddForeignKey(ForeignKey),
     DropForeignKey(String),
+    /// The options of the table, from what they were to what they will be.
+    SetOptions {
+        old: TableOptions,
+        new: TableOptions,
+    },
 }
 
 impl SchemaChange {
@@ -149,6 +175,8 @@ impl SchemaChange {
             SchemaChange::DropIndex(index) => indexes.retain(|i| i.name != index.name),
             SchemaChange::AddForeignKey(key) => foreign_keys.push(key.clone()),
             SchemaChange::DropForeignKey(name) => foreign_keys.retain(|k| k.name != *name),
+            // Not part of the description of columns, indexes and keys.
+            SchemaChange::SetOptions { .. } => {}
         }
     }
 }
@@ -263,6 +291,14 @@ pub trait Admin: Dialect + Send + Sync {
     /// Whether the character set or collation of a database can be changed.
     fn can_alter_database(&self) -> bool {
         self.syntax() == Syntax::MySql
+    }
+    /// The options of a table, or `None` where the engine has none to change.
+    async fn table_options(&self, _database: &str, _table: &str) -> Result<Option<TableOptions>> {
+        Ok(None)
+    }
+    /// The storage engines a table can be given. Empty where there is nothing to choose.
+    async fn engines(&self) -> Result<Vec<String>> {
+        Ok(Vec::new())
     }
     /// The collation a database gives its new tables, where the engine has one.
     async fn database_collation(&self, _database: &str) -> Result<Option<String>> {

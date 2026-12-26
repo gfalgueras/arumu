@@ -8,7 +8,8 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row};
 
 use super::{MySqlDriver, optional_string, string, to_rows};
-use crate::admin::{Cancellation, Collation, FOREIGN_KEY_RULES, TypeFamily};
+use crate::admin::{Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily};
+use crate::sql::objects;
 use crate::{
     Admin, CancelHandle, ColumnInfo, DbObject, Dialect, Error, ForeignKey, IndexInfo, IndexKind,
     ObjectKind, Position, Result, Rows, SchemaChange, Value, log,
@@ -335,6 +336,9 @@ impl Admin for MySqlDriver {
                     )
                 }
             }
+            SchemaChange::SetOptions { old, new } => {
+                return objects::table_options(self, database, table, old, new);
+            }
             SchemaChange::DropIndex(index) if index.kind == IndexKind::Primary => {
                 "DROP PRIMARY KEY".into()
             }
@@ -580,6 +584,44 @@ impl Admin for MySqlDriver {
             Some(Value::Text(text)) => text.to_string(),
             _ => String::new(),
         })
+    }
+
+    async fn table_options(&self, database: &str, table: &str) -> Result<Option<TableOptions>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .exec(
+                "SELECT ENGINE, ROW_FORMAT, TABLE_COLLATION, TABLE_COMMENT, AUTO_INCREMENT \
+                 FROM information_schema.TABLES \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND TABLE_TYPE = 'BASE TABLE'",
+                (database, table),
+            )
+            .await?;
+        Ok(rows.into_iter().next().map(|row| {
+            let text = |i: usize| row.get::<Option<String>, _>(i).flatten();
+            TableOptions {
+                engine: text(0),
+                row_format: text(1).map(|f| f.to_ascii_uppercase()),
+                collation: text(2),
+                comment: Some(text(3).unwrap_or_default()),
+                auto_increment: row.get::<Option<u64>, _>(4).flatten(),
+            }
+        }))
+    }
+
+    async fn engines(&self) -> Result<Vec<String>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .query(
+                "SELECT ENGINE FROM information_schema.ENGINES \
+                 WHERE SUPPORT IN ('YES', 'DEFAULT') ORDER BY ENGINE",
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|r| string(&mut r.unwrap().into_iter()))
+            .collect())
     }
 
     async fn database_collation(&self, database: &str) -> Result<Option<String>> {
