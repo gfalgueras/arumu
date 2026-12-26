@@ -225,6 +225,22 @@ pub struct SavedConfig {
 }
 
 impl SavedConnection {
+    /// Whether the password is typed each time the connection is opened, and never kept.
+    pub fn asks_password(&self) -> bool {
+        self.other
+            .get("askPassword")
+            .and_then(Json::as_bool)
+            .unwrap_or(false)
+    }
+
+    pub fn set_asks_password(&mut self, on: bool) {
+        if on {
+            self.other.insert("askPassword".into(), Json::Bool(true));
+        } else {
+            self.other.remove("askPassword");
+        }
+    }
+
     /// The password, if the file holds it in a form that can be read here.
     pub fn plaintext_password(&self) -> Option<&str> {
         self.config
@@ -458,6 +474,24 @@ mod tests {
         // Not a list of connections.
         assert!(import_connections("{}", &mine).is_err());
         assert!(import_connections("nonsense", &mine).is_err());
+    }
+
+    #[test]
+    fn remembers_that_a_connection_asks_for_its_password() {
+        let json = r#"{"name":"a","type":"mysql","config":{"host":"h","port":3306,"user":"u"}}"#;
+        let mut connection: SavedConnection = serde_json::from_str(json).unwrap();
+        assert!(!connection.asks_password());
+        connection.set_asks_password(true);
+        let written = serde_json::to_string(&connection).unwrap();
+        assert!(written.contains("\"askPassword\":true"), "{written}");
+        let again: SavedConnection = serde_json::from_str(&written).unwrap();
+        assert!(again.asks_password());
+        connection.set_asks_password(false);
+        assert!(
+            !serde_json::to_string(&connection)
+                .unwrap()
+                .contains("askPassword")
+        );
     }
 
     #[test]

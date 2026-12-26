@@ -277,3 +277,4 @@ tree.flush_tables: { en: Flush tables, es: Cerrar tablas abiertas, ca: Tanca tau
 tree.flush_logs: { en: Flush logs, es: Rotar registros, ca: Rota registres, fr: Vider les journaux }
 tree.flush_status: { en: Reset status counters, es: Reiniciar contadores de estado, ca: Reinicia comptadors d’estat, fr: Remettre à zéro les compteurs d’état }
 tree.flush_hosts: { en: Flush hosts, es: Vaciar la caché de hosts, ca: Buida la memòria cau d’hosts, fr: Vider le cache des hôtes }
+conn.ask_password: { en: Ask for the password each time, es: Pedir la contraseña cada vez, ca: Demana la contrasenya cada vegada, fr: Demander le mot de passe à chaque fois }

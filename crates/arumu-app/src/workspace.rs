@@ -10,6 +10,8 @@ use gpui::{
     ParentElement as _, Render, SharedString, Styled as _, Subscription, Task,
     UniformListScrollHandle, Window, div, px,
 };
+use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::input::Input;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::notification::Notification;
 use gpui_component::resizable::ResizableState;
@@ -71,6 +73,10 @@ pub struct Workspace {
     pub(crate) connecting: HashSet<String>,
     /// Databases to expand once a connection being restored is up.
     restoring: HashMap<String, Vec<String>>,
+    /// Passwords typed for connections that ask for one, until they are used.
+    typed_passwords: HashMap<String, String>,
+    /// The field of the password being asked for.
+    pub(crate) password_prompt: Option<Entity<InputState>>,
     /// The connection that was selected when the application closed.
     preferred: Option<String>,
     pub(crate) nodes: Vec<Node>,
@@ -204,6 +210,8 @@ impl Workspace {
             sessions: HashMap::new(),
             connecting: HashSet::new(),
             restoring: HashMap::new(),
+            typed_passwords: HashMap::new(),
+            password_prompt: None,
             preferred: session.selected_server_name.clone(),
             nodes: Vec::new(),
             db_filter,
@@ -328,6 +336,58 @@ impl Workspace {
         self.saved.iter().find(|c| c.name == name)
     }
 
+    /// Asks for the password of a connection, then connects with it.
+    pub(crate) fn ask_password(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let input = cx.new(|cx| InputState::new(window, cx).masked(true));
+        self.password_prompt = Some(input.clone());
+        let view = cx.weak_entity();
+        let title = SharedString::from(name.clone());
+        window.open_dialog(cx, move |dialog, _, _| {
+            let (view, name, input) = (view.clone(), name.clone(), input.clone());
+            dialog.title(title.clone()).w(px(380.)).child(
+                v_flex()
+                    .gap_3()
+                    .child(div().text_sm().child(tr("conn.password")))
+                    .child(Input::new(&input))
+                    .child(
+                        h_flex().justify_end().child(
+                            Button::new("connect-with-password")
+                                .primary()
+                                .label(tr("tree.connect"))
+                                .on_click({
+                                    let input = input.clone();
+                                    move |_, window, cx| {
+                                        let password = input.read(cx).value().to_string();
+                                        window.close_dialog(cx);
+                                        let name = name.clone();
+                                        let _ = view.update(cx, |this, cx| {
+                                            this.use_password(name, password, window, cx)
+                                        });
+                                    }
+                                }),
+                        ),
+                    ),
+            )
+        });
+    }
+
+    /// Connects with a password just typed.
+    pub(crate) fn use_password(
+        &mut self,
+        name: String,
+        password: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.typed_passwords.insert(name.clone(), password);
+        self.connect(name, true, window, cx);
+    }
+
     /// Unless `interactive`, a missing or wrong password is not asked for.
     pub(crate) fn connect(
         &mut self,
@@ -347,16 +407,28 @@ impl Workspace {
             }
             return;
         }
+        // A password that is not kept is typed each time: asked for here, then this runs again.
+        if connection.engine != "sqlite"
+            && connection.asks_password()
+            && !self.typed_passwords.contains_key(&name)
+        {
+            self.restoring.remove(&name);
+            if interactive {
+                self.ask_password(name, window, cx);
+            }
+            return;
+        }
         if !self.connecting.insert(name.clone()) {
             return;
         }
+        let typed = self.typed_passwords.remove(&name);
         self.error = None;
         cx.notify();
 
         cx.spawn_in(window, async move |this, cx| {
             let file = connection.engine == "sqlite";
-            let stored = if file {
-                None
+            let stored = if file || typed.is_some() {
+                typed
             } else {
                 backend::password(name.clone()).await
             };

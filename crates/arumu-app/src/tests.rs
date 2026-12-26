@@ -2050,6 +2050,63 @@ fn create_and_drop_databases_from_the_tree(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_connection_can_ask_for_its_password(cx: &mut TestAppContext) {
+    let Some(app) = start(cx, "arumu_ui_password") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let name = app.name.clone();
+    let password = cx.read(|cx| {
+        workspace
+            .read(cx)
+            .connection(&name)
+            .and_then(|c| c.plaintext_password().map(str::to_owned))
+            .unwrap_or_default()
+    });
+
+    // Marked so, the connection asks before it connects, and does not connect on its own.
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, cx| {
+            this.disconnect(&name, cx);
+            for saved in this.saved.iter_mut().filter(|c| c.name == name) {
+                saved.set_asks_password(true);
+            }
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.connect(name.clone(), true, window, cx))
+    });
+    cx.run_until_parked();
+    cx.read(|cx| {
+        let workspace = workspace.read(cx);
+        assert!(workspace.password_prompt.is_some());
+        assert!(!workspace.sessions.contains_key(&name) && !workspace.connecting.contains(&name));
+    });
+    cx.update(|window, cx| assert!(window.has_active_dialog(cx)));
+
+    // With the password typed it connects, and the next time asks again.
+    cx.update(|window, cx| {
+        window.close_dialog(cx);
+        workspace.update(cx, |this, cx| {
+            this.use_password(name.clone(), password.clone(), window, cx)
+        })
+    });
+    wait(cx, "the connection", |cx| {
+        cx.read(|cx| workspace.read(cx).sessions.contains_key(&name))
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.disconnect(&name, cx);
+            this.password_prompt = None;
+            this.connect(name.clone(), true, window, cx)
+        })
+    });
+    cx.run_until_parked();
+    cx.read(|cx| assert!(workspace.read(cx).password_prompt.is_some()));
+    app.finish();
+}
+
+#[gpui::test]
 fn stripes_fill_a_new_table(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
     let (view, cx) = cx.add_window_view(|window, cx| {

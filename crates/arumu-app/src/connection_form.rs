@@ -6,6 +6,7 @@ use gpui::{
     PathPromptOptions, Render, SharedString, Styled as _, Window, div,
 };
 use gpui_component::button::{Button, ButtonVariants as _};
+use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Input, InputState};
 use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 
@@ -59,6 +60,7 @@ pub struct ConnectionForm {
     database: Entity<InputState>,
     file_path: Entity<InputState>,
     hidden: Entity<InputState>,
+    ask_password: bool,
     pub message: Option<SharedString>,
 }
 
@@ -100,6 +102,7 @@ impl ConnectionForm {
         let database = input(config.database.unwrap_or_default(), cx);
         let file_path = input(config.file_path.unwrap_or_default(), cx);
         let hidden = input(config.default_filter.unwrap_or_default(), cx);
+        let ask_password = original.as_ref().is_some_and(|c| c.asks_password());
         let placeholder = if original.is_some() {
             tr("conn.password_keep")
         } else {
@@ -121,6 +124,7 @@ impl ConnectionForm {
             database,
             file_path,
             hidden,
+            ask_password,
             message,
         }
     }
@@ -223,6 +227,7 @@ impl ConnectionForm {
             return;
         }
         connection.name = name;
+        connection.set_asks_password(!file && self.ask_password);
         // Keeps an imported `mariadb` or `postgresql` as it was written.
         if self
             .original
@@ -276,6 +281,15 @@ impl Render for ConnectionForm {
                 )
                 .child(field("conn.user", &self.user))
                 .child(field("conn.password", &self.password))
+                .child(
+                    Checkbox::new("ask-password")
+                        .label(tr("conn.ask_password"))
+                        .checked(self.ask_password)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.ask_password = *checked;
+                            cx.notify();
+                        })),
+                )
                 .child(field("conn.database", &self.database))
                 .child(field("conn.hidden", &self.hidden))
         };
