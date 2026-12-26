@@ -615,6 +615,32 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         })
     });
 
+    // The editor can wrap lines, show whitespace and zoom, with the keyboard for the zoom.
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.toggle_wrap(window, cx);
+            this.toggle_whitespace(window, cx);
+        })
+    });
+    cx.read(|cx| {
+        let view = query.read(cx);
+        assert_eq!((view.wrap, view.whitespace), (false, true));
+    });
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.toggle_wrap(window, cx);
+            this.toggle_whitespace(window, cx);
+        })
+    });
+    cx.update(|window, cx| {
+        let editor = query.read(cx).editor.clone();
+        editor.update(cx, |e, cx| e.focus(window, cx))
+    });
+    cx.simulate_keystrokes("ctrl-= ctrl-= ctrl--");
+    cx.read(|cx| assert_eq!(query.read(cx).zoom, 1));
+    cx.simulate_keystrokes("ctrl-0");
+    cx.read(|cx| assert_eq!(query.read(cx).zoom, 0));
+
     // A function chosen from the menu is written at the cursor, with the cursor inside it.
     cx.update(|window, cx| {
         query.update(cx, |this, cx| {

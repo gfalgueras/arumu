@@ -13,7 +13,7 @@ use gpui_component::{ActiveTheme as _, h_flex, v_flex};
 use crate::ui::choices;
 use crate::{
     CloseTab, EditSelected, Find, FormatSql, NewTab, Reload, ReopenTab, RunAll, RunStatement,
-    ToggleComment, tr,
+    ToggleComment, ZoomIn, ZoomOut, ZoomReset, tr,
 };
 
 const LANGUAGES: [(&str, &str); 5] = [
@@ -136,6 +136,10 @@ pub fn bind_keys(previous: Option<&Hotkeys>, hotkeys: &Hotkeys, cx: &mut App) {
         KeyBinding::new("ctrl-f", Find, Some("DataGrid")),
         KeyBinding::new("ctrl-shift-t", ReopenTab, None),
         KeyBinding::new("ctrl-/", ToggleComment, Some("QueryView")),
+        KeyBinding::new("ctrl-=", ZoomIn, Some("QueryView")),
+        KeyBinding::new("ctrl-+", ZoomIn, Some("QueryView")),
+        KeyBinding::new("ctrl--", ZoomOut, Some("QueryView")),
+        KeyBinding::new("ctrl-0", ZoomReset, Some("QueryView")),
         KeyBinding::new("ctrl-shift-f", FormatSql, Some("QueryView")),
     ]);
 }

@@ -14,6 +14,7 @@ use gpui::{
     ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window,
     div, px,
 };
+use gpui_component::Selectable as _;
 use gpui_component::WindowExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
@@ -30,7 +31,9 @@ use gpui_kit_assets::IconName as KitIcon;
 use crate::completion::{Schema, SqlCompletions};
 use crate::grid::Grid;
 use crate::ui::{notify_error, striped_table};
-use crate::{FormatSql, RunAll, RunStatement, ToggleComment, backend, tr};
+use crate::{
+    FormatSql, RunAll, RunStatement, ToggleComment, ZoomIn, ZoomOut, ZoomReset, backend, tr,
+};
 
 /// Where queries run; follows the sidebar selection and is shared by all tabs.
 #[derive(Clone)]
@@ -64,6 +67,12 @@ pub struct QueryView {
     pub(crate) file: Option<PathBuf>,
     /// Whether a script goes on with the statements after one that fails.
     pub(crate) keep_going: bool,
+    /// Whether long lines continue on the next line.
+    pub(crate) wrap: bool,
+    /// Whether spaces and tabs are drawn.
+    pub(crate) whitespace: bool,
+    /// Steps of the text size from the usual one.
+    pub(crate) zoom: i32,
     /// The `:name` parameters being asked for, with what is typed for each.
     pub(crate) asked: Option<Vec<(String, Entity<InputState>)>>,
     /// What was typed for each parameter last, to offer again.
@@ -114,6 +123,9 @@ impl QueryView {
             editor_height: shared.editor_height,
             file: None,
             keep_going: false,
+            wrap: true,
+            whitespace: false,
+            zoom: 0,
             asked: None,
             typed: Default::default(),
             waiting: (Vec::new(), true),
@@ -293,6 +305,29 @@ impl QueryView {
             editor.replace(formatted, window, cx);
             editor.set_selected_range(end..end, cx);
         });
+    }
+
+    pub(crate) fn toggle_wrap(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.wrap = !self.wrap;
+        let wrap = self.wrap;
+        self.editor
+            .update(cx, |editor, cx| editor.set_soft_wrap(wrap, window, cx));
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_whitespace(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.whitespace = !self.whitespace;
+        let show = self.whitespace;
+        self.editor.update(cx, |editor, cx| {
+            editor.set_show_whitespaces(show, window, cx)
+        });
+        cx.notify();
+    }
+
+    /// Makes the text bigger or smaller by `steps`, or the usual size for none.
+    pub(crate) fn zoom_by(&mut self, steps: Option<i32>, cx: &mut Context<Self>) {
+        self.zoom = steps.map_or(0, |s| (self.zoom + s).clamp(-4, 16));
+        cx.notify();
     }
 
     /// Comments out the lines of the selection or the cursor, or takes the comment off.
@@ -538,10 +573,11 @@ impl Render for QueryView {
                 }))
         });
 
-        let editor = div()
-            .size_full()
-            .px_2()
-            .child(Editor::new(&self.editor).h_full());
+        let editor = div().size_full().px_2().child(
+            Editor::new(&self.editor)
+                .h_full()
+                .text_size(cx.theme().mono_font_size + px(self.zoom as f32)),
+        );
         let results = v_flex()
             .size_full()
             .children(
@@ -572,6 +608,9 @@ impl Render for QueryView {
             .size_full()
             .key_context("QueryView")
             .on_action(cx.listener(|this, _: &FormatSql, window, cx| this.format(window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_by(Some(1), cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_by(Some(-1), cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom_by(None, cx)))
             .on_action(
                 cx.listener(|this, _: &ToggleComment, window, cx| this.toggle_comment(window, cx)),
             )
@@ -671,6 +710,24 @@ impl Render for QueryView {
                             .icon(KitIcon::WandSparkles)
                             .tooltip(tr("query.format"))
                             .on_click(cx.listener(|this, _, window, cx| this.format(window, cx))),
+                    )
+                    .child(
+                        Button::new("wrap")
+                            .icon(KitIcon::TextWrap)
+                            .tooltip(tr("query.wrap"))
+                            .selected(self.wrap)
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.toggle_wrap(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("whitespace")
+                            .icon(KitIcon::Pilcrow)
+                            .tooltip(tr("query.whitespace"))
+                            .selected(self.whitespace)
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.toggle_whitespace(window, cx)
+                            })),
                     )
                     .child(
                         Button::new("comment")
