@@ -737,7 +737,12 @@ impl Workspace {
         }
     }
 
-    fn set_target(&mut self, target: Option<Target>, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn set_target(
+        &mut self,
+        target: Option<Target>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         for tab in &self.tabs {
             tab.view
                 .update(cx, |view, cx| view.set_target(target.clone(), cx));

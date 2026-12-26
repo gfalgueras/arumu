@@ -309,3 +309,9 @@ data.export_format: { en: "Or write the rows in another format:", es: "O escribi
 data.scope_page: { en: This page, es: Esta página, ca: Aquesta pàgina, fr: Cette page }
 data.scope_marked: { en: Marked rows, es: Filas marcadas, ca: Files marcades, fr: Lignes marquées }
 data.scope_all: { en: All matching rows, es: Todas las filtradas, ca: Totes les filtrades, fr: Toutes les filtrées }
+tree.edit_definition: { en: Edit definition, es: Editar la definición, ca: Edita la definició, fr: Modifier la définition }
+tree.new_view: { en: New view…, es: Nueva vista…, ca: Nova vista…, fr: Nouvelle vue… }
+tree.new_procedure: { en: New procedure…, es: Nuevo procedimiento…, ca: Nou procediment…, fr: Nouvelle procédure… }
+tree.new_function: { en: New function…, es: Nueva función…, ca: Nova funció…, fr: Nouvelle fonction… }
+tree.new_trigger: { en: New trigger…, es: Nuevo trigger…, ca: Nou trigger…, fr: Nouveau trigger… }
+tree.new_event: { en: New event…, es: Nuevo evento…, ca: Nou esdeveniment…, fr: Nouvel événement… }

@@ -14,7 +14,18 @@ fn segments(sql: &str, syntax: Syntax) -> Vec<Range<usize>> {
     let bytes = sql.as_bytes();
     let mut out = Vec::new();
     let (mut start, mut i) = (0, 0);
+    // What ends a statement; MySQL scripts change it with `DELIMITER`, to write routines.
+    let mut delimiter = ";";
     while i < bytes.len() {
+        if syntax == Syntax::MySql
+            && let Some((token, line_end)) = delimiter_line(sql, i)
+        {
+            out.push(start..i);
+            delimiter = token;
+            start = (line_end + 1).min(bytes.len());
+            i = start;
+            continue;
+        }
         match bytes[i] {
             quote @ (b'\'' | b'"' | b'`') => {
                 // Only MySQL, and PostgreSQL's E'…', escape with a backslash.
@@ -57,7 +68,14 @@ fn segments(sql: &str, syntax: Syntax) -> Vec<Range<usize>> {
                     .map_or(bytes.len(), |n| i + 2 + n + 1);
             }
             // A trigger's body holds statements of its own, up to END.
-            b';' if syntax != Syntax::Sqlite || !inside_trigger(&sql[start..i]) => {
+            _ if delimiter != ";" && sql[i..].starts_with(delimiter) => {
+                out.push(start..i);
+                i += delimiter.len() - 1;
+                start = i + 1;
+            }
+            b';' if delimiter == ";"
+                && (syntax != Syntax::Sqlite || !inside_trigger(&sql[start..i])) =>
+            {
                 out.push(start..i);
                 start = i + 1;
             }
@@ -67,6 +85,23 @@ fn segments(sql: &str, syntax: Syntax) -> Vec<Range<usize>> {
     }
     out.push(start..sql.len());
     out
+}
+
+/// A `DELIMITER x` line starting at `at`, which has to be the start of a line: the new
+/// delimiter, and where the line ends.
+fn delimiter_line(sql: &str, at: usize) -> Option<(&str, usize)> {
+    let bytes = sql.as_bytes();
+    if at > 0 && bytes[at - 1] != b'\n' {
+        return None;
+    }
+    let rest = &sql[at..];
+    let word = rest.get(..9)?;
+    if !word.eq_ignore_ascii_case("delimiter") || !rest[9..].starts_with([' ', '\t']) {
+        return None;
+    }
+    let line_end = rest.find('\n').map_or(sql.len(), |n| at + n);
+    let token = sql[at + 9..line_end].trim();
+    (!token.is_empty() && !token.contains(char::is_whitespace)).then_some((token, line_end))
 }
 
 pub(super) fn is_name(byte: u8) -> bool {
@@ -175,6 +210,37 @@ mod tests {
             Some("SELECT 2")
         );
         assert_eq!(statement_at("  ", 1, Syntax::MySql), None);
+    }
+
+    #[test]
+    fn delimiter_lines_let_a_routine_hold_semicolons() {
+        let script = "SELECT 0;\nDELIMITER //\nCREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END//\n\
+                      delimiter ;\nSELECT 3;\n";
+        assert_eq!(
+            split_statements(script, Syntax::MySql),
+            [
+                "SELECT 0",
+                "CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END",
+                "SELECT 3"
+            ]
+        );
+        // Strings that hold the delimiter, and a word that only begins like the directive.
+        let odd = "DELIMITER $$\nSELECT '$$', 1$$\nSELECT delimiters FROM t;";
+        assert_eq!(
+            split_statements(odd, Syntax::MySql),
+            ["SELECT '$$', 1", "SELECT delimiters FROM t;"]
+        );
+        // The cursor finds the routine, whole.
+        let at = script.find("SELECT 2").unwrap();
+        assert_eq!(
+            statement_at(script, at, Syntax::MySql),
+            Some("CREATE PROCEDURE p() BEGIN SELECT 1; SELECT 2; END")
+        );
+        // Only MySQL has the directive.
+        assert_eq!(
+            split_statements("DELIMITER //\nSELECT 1;", Syntax::Postgres),
+            ["DELIMITER //\nSELECT 1"]
+        );
     }
 
     #[test]

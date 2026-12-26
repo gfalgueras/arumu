@@ -20,7 +20,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] A12. Stored procedures and functions in the tree: list, show CREATE, drop
 - [x] A13. Triggers in the tree: list, show CREATE, drop
 - [x] A14. Events in the tree (MySQL): list, show CREATE, drop
-- [ ] A15. Create and edit views, routines, triggers and events from SQL text
+- [x] A15. Edit a view, routine, trigger or event as SQL text in a tab, and start new ones from a script; MySQL scripts understand DELIMITER
 - [ ] A16. Table kind icons and details (rows, engine, created, updated, comment) in a database tab
 - [x] A17. Sort the tables of the tree by name or size; collapse all
 - [x] A18. "Disconnect all" in the connection menu

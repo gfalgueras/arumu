@@ -2137,6 +2137,54 @@ fn views_routines_and_triggers_show_in_the_tree(cx: &mut TestAppContext) {
                 .is_some_and(|text| text.to_uppercase().contains("VIEW") && text.contains("names"))
         })
     });
+    // Editing the view opens its definition in a new tab, written to replace it, and it runs.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&view, TreeAction::EditDefinition, window, cx)
+        })
+    });
+    let tab_text = |cx: &mut VisualTestContext| {
+        cx.read(|cx| {
+            let view = workspace.read(cx).active_view()?;
+            Some(view.read(cx).editor.read(cx).value().to_string())
+        })
+    };
+    wait(cx, "the definition in a tab", |cx| {
+        tab_text(cx).is_some_and(|t| t.contains("DROP VIEW IF EXISTS") && t.contains("names"))
+    });
+    cx.update(|window, cx| {
+        let view = workspace.read(cx).active_view().unwrap();
+        view.update(cx, |this, cx| this.run_all(window, cx))
+    });
+    wait(cx, "the view to be written again", |cx| {
+        cx.read(|cx| {
+            let view = workspace.read(cx).active_view().unwrap();
+            let view = view.read(cx);
+            !view.running && view.error.is_none() && view.messages.len() == 2
+        })
+    });
+    // A new routine starts from a script that runs as it is, with the delimiter it needs.
+    let database = Node::Database {
+        connection: name.clone(),
+        name: db.clone(),
+        expanded: true,
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(
+                &database,
+                TreeAction::NewObject(arumu_core::ObjectKind::Procedure),
+                window,
+                cx,
+            )
+        })
+    });
+    cx.run_until_parked();
+    let script = tab_text(cx).unwrap();
+    assert!(
+        script.starts_with("DELIMITER //") && script.contains("CREATE PROCEDURE"),
+        "{script}"
+    );
     let procedure = node(cx, "procedure");
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {

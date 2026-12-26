@@ -127,6 +127,123 @@ pub fn alter_database<D: Dialect + ?Sized>(
     }
 }
 
+/// A script that replaces a view, routine, trigger or event by what `definition` says: the
+/// object is dropped and written again, unless the definition already replaces what is there.
+pub fn edit_script<D: Dialect + ?Sized>(
+    dialect: &D,
+    database: &str,
+    object: &DbObject,
+    definition: &str,
+) -> Result<String> {
+    let definition = definition.trim().trim_end_matches(';').trim_end();
+    let keyword = object.kind.keyword();
+    let drop = drop_object(dialect, database, object)?.replacen(
+        &format!("DROP {keyword} "),
+        &format!("DROP {keyword} IF EXISTS "),
+        1,
+    );
+    Ok(match dialect.syntax() {
+        Syntax::MySql if object.kind == ObjectKind::View => format!("{drop};\n{definition};\n"),
+        // The body of a routine holds semicolons of its own.
+        Syntax::MySql => format!("DELIMITER //\n{drop}//\n{definition}//\nDELIMITER ;\n"),
+        Syntax::Postgres
+            if definition
+                .to_ascii_uppercase()
+                .starts_with("CREATE OR REPLACE") =>
+        {
+            format!("{definition};\n")
+        }
+        Syntax::Postgres | Syntax::Sqlite => format!("{drop};\n{definition};\n"),
+    })
+}
+
+/// What an engine can hold besides tables, in the order a menu lists them.
+pub fn object_kinds(syntax: Syntax) -> &'static [ObjectKind] {
+    match syntax {
+        Syntax::MySql => &[
+            ObjectKind::View,
+            ObjectKind::Procedure,
+            ObjectKind::Function,
+            ObjectKind::Trigger,
+            ObjectKind::Event,
+        ],
+        Syntax::Postgres => &[
+            ObjectKind::View,
+            ObjectKind::Procedure,
+            ObjectKind::Function,
+            ObjectKind::Trigger,
+        ],
+        Syntax::Sqlite => &[ObjectKind::View, ObjectKind::Trigger],
+    }
+}
+
+/// A script to start a new view, routine, trigger or event from, to be filled in.
+pub fn new_object<D: Dialect + ?Sized>(
+    dialect: &D,
+    database: &str,
+    kind: ObjectKind,
+) -> Result<String> {
+    if !object_kinds(dialect.syntax()).contains(&kind) {
+        return Err(Error::Invalid(format!(
+            "this engine has no {}s",
+            kind.keyword().to_lowercase()
+        )));
+    }
+    let q = |name: &str| dialect.escape_identifier(name);
+    Ok(match (dialect.syntax(), kind) {
+        (Syntax::MySql, ObjectKind::View) => format!(
+            "CREATE VIEW {}.{} AS\nSELECT 1 AS id;\n",
+            q(database),
+            q("new_view")
+        ),
+        (Syntax::MySql, ObjectKind::Procedure) => format!(
+            "DELIMITER //\nCREATE PROCEDURE {}.{}()\nBEGIN\n  SELECT 1;\nEND//\nDELIMITER ;\n",
+            q(database),
+            q("new_procedure")
+        ),
+        (Syntax::MySql, ObjectKind::Function) => format!(
+            "DELIMITER //\nCREATE FUNCTION {}.{}() RETURNS INT DETERMINISTIC\nBEGIN\n  RETURN 1;\nEND//\nDELIMITER ;\n",
+            q(database),
+            q("new_function")
+        ),
+        (Syntax::MySql, ObjectKind::Trigger) => format!(
+            "DELIMITER //\nCREATE TRIGGER {}.{} BEFORE INSERT ON {}.{} FOR EACH ROW\nBEGIN\n  SET NEW.id = NEW.id;\nEND//\nDELIMITER ;\n",
+            q(database),
+            q("new_trigger"),
+            q(database),
+            q("table_name")
+        ),
+        (Syntax::MySql, ObjectKind::Event) => format!(
+            "CREATE EVENT {}.{}\nON SCHEDULE EVERY 1 DAY\nDO\n  SELECT 1;\n",
+            q(database),
+            q("new_event")
+        ),
+        (Syntax::Postgres, ObjectKind::View) => {
+            "CREATE VIEW new_view AS\nSELECT 1 AS id;\n".to_owned()
+        }
+        (Syntax::Postgres, ObjectKind::Procedure) => {
+            "CREATE PROCEDURE new_procedure()\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  NULL;\nEND;\n$$;\n"
+                .to_owned()
+        }
+        (Syntax::Postgres, ObjectKind::Function) => {
+            "CREATE FUNCTION new_function() RETURNS integer\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RETURN 1;\nEND;\n$$;\n"
+                .to_owned()
+        }
+        (Syntax::Postgres, ObjectKind::Trigger) => {
+            "CREATE FUNCTION new_trigger_function() RETURNS trigger\nLANGUAGE plpgsql\nAS $$\nBEGIN\n  RETURN NEW;\nEND;\n$$;\n\nCREATE TRIGGER new_trigger BEFORE INSERT ON table_name\nFOR EACH ROW EXECUTE FUNCTION new_trigger_function();\n"
+                .to_owned()
+        }
+        (Syntax::Sqlite, ObjectKind::View) => {
+            "CREATE VIEW new_view AS\nSELECT 1 AS id;\n".to_owned()
+        }
+        (Syntax::Sqlite, ObjectKind::Trigger) => {
+            "CREATE TRIGGER new_trigger AFTER INSERT ON table_name\nBEGIN\n  SELECT 1;\nEND;\n"
+                .to_owned()
+        }
+        _ => return Err(Error::Invalid("not available here".into())),
+    })
+}
+
 /// Drops a view, routine, trigger or event.
 pub fn drop_object<D: Dialect + ?Sized>(
     dialect: &D,

@@ -1,6 +1,6 @@
 //! The right-click menu of the tree, and what its entries do.
 
-use arumu_core::sql::objects::{Flush, Template};
+use arumu_core::sql::objects::{Flush, Template, edit_script, new_object};
 use arumu_core::{CancelHandle, DbObject, ObjectKind};
 use gpui::{
     AppContext as _, ClipboardItem, Context, InteractiveElement as _, ParentElement as _,
@@ -14,6 +14,7 @@ use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 use crate::export_db::ExportDatabase;
 use crate::maintenance::Maintenance;
 use crate::object_forms::{DatabaseForm, Run, TableName, TableNameForm};
+use crate::query_view::Target;
 use crate::run_file::RunFile;
 use crate::sidebar::Node;
 use crate::ui::{confirm, notify_error, show_sql};
@@ -44,6 +45,10 @@ pub(crate) enum TreeAction {
     DropTable,
     /// Shows the statement that creates a view, routine, trigger or event.
     ShowDefinition,
+    /// Opens the definition in a new tab, to change and run.
+    EditDefinition,
+    /// Opens a new tab with a script to start a view, routine, trigger or event from.
+    NewObject(ObjectKind),
     DropObject,
     /// Opens a new tab with a statement over the table.
     Generate(Template),
@@ -90,6 +95,12 @@ impl TreeAction {
             TreeAction::TruncateTable => "tree.truncate_table",
             TreeAction::DropTable => "tree.drop_table",
             TreeAction::ShowDefinition => "tree.show_definition",
+            TreeAction::EditDefinition => "tree.edit_definition",
+            TreeAction::NewObject(ObjectKind::View) => "tree.new_view",
+            TreeAction::NewObject(ObjectKind::Procedure) => "tree.new_procedure",
+            TreeAction::NewObject(ObjectKind::Function) => "tree.new_function",
+            TreeAction::NewObject(ObjectKind::Trigger) => "tree.new_trigger",
+            TreeAction::NewObject(ObjectKind::Event) => "tree.new_event",
             TreeAction::DropObject => "tree.drop_object",
             TreeAction::CollapseAll => "tree.collapse_all",
             TreeAction::DisconnectAll => "tree.disconnect_all",
@@ -156,6 +167,23 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
         ],
         Node::Database { .. } => vec![
             vec![CreateTable, RunFile, ExportDatabase, Maintenance],
+            // What the engine can hold: databases that can be altered are MySQL's, those that
+            // can only be managed PostgreSQL's, the rest SQLite's.
+            [
+                ObjectKind::View,
+                ObjectKind::Procedure,
+                ObjectKind::Function,
+                ObjectKind::Trigger,
+                ObjectKind::Event,
+            ]
+            .into_iter()
+            .filter(|kind| match kind {
+                ObjectKind::View | ObjectKind::Trigger => true,
+                ObjectKind::Procedure | ObjectKind::Function => manage,
+                ObjectKind::Event => manage && alter,
+            })
+            .map(NewObject)
+            .collect(),
             vec![Refresh],
             vec![CopyName],
             if manage && alter {
@@ -167,13 +195,13 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
         ],
         Node::Table { view: true, .. } => vec![
             vec![OpenData, OpenStructure],
-            vec![CopyName, ShowDefinition, CopyCreate],
+            vec![CopyName, ShowDefinition, EditDefinition, CopyCreate],
             vec![Generate(Template::Select)],
             vec![DropObject],
             vec![Refresh],
         ],
         Node::Object { .. } => vec![
-            vec![ShowDefinition, CopyCreate],
+            vec![ShowDefinition, EditDefinition, CopyCreate],
             vec![CopyName],
             vec![DropObject],
         ],
@@ -236,6 +264,20 @@ impl Workspace {
                 let names: Vec<String> = self.sessions.keys().cloned().collect();
                 for name in names {
                     self.disconnect(&name, cx);
+                }
+            }
+            (
+                TreeAction::NewObject(kind),
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => {
+                let Some(session) = self.sessions.get(connection) else {
+                    return;
+                };
+                match new_object(&*session.driver, name, kind) {
+                    Ok(script) => self.open_query_in(connection, name, &script, window, cx),
+                    Err(error) => notify_error(window, cx, error),
                 }
             }
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
@@ -367,7 +409,7 @@ impl Workspace {
                 self.copy(object.name.clone(), window, cx)
             }
             (
-                TreeAction::ShowDefinition | TreeAction::CopyCreate,
+                TreeAction::ShowDefinition | TreeAction::EditDefinition | TreeAction::CopyCreate,
                 Node::Table { view: true, .. } | Node::Object { .. },
             ) => self.object_definition(node, action, window, cx),
             (
@@ -723,6 +765,26 @@ impl Workspace {
         .detach();
     }
 
+    /// A new tab holding `sql`, that runs on the database of that connection.
+    pub(crate) fn open_query_in(
+        &mut self,
+        connection: &str,
+        database: &str,
+        sql: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(session) = self.sessions.get(connection) {
+            let target = Target {
+                driver: session.driver.clone(),
+                connection: connection.to_owned(),
+                database: Some(database.to_owned()),
+            };
+            self.set_target(Some(target), window, cx);
+        }
+        self.open_query_with(sql, window, cx);
+    }
+
     /// A new tab holding `sql`, so that what is already in the editors is not lost.
     pub(crate) fn open_query_with(
         &mut self,
@@ -777,12 +839,23 @@ impl Workspace {
         };
         let driver = session.driver.clone();
         let title: SharedString = format!("{} {}", object.kind.keyword(), object.name).into();
+        let dialect = driver.clone();
+        let (named, owner) = (database.clone(), object.clone());
         cx.spawn_in(window, async move |this, cx| {
             let result =
                 backend::run(async move { driver.object_definition(&database, &object).await })
                     .await;
+            let (database, object) = (named, owner);
             let _ = this.update_in(cx, |this, window, cx| match result {
                 Ok(sql) if action == TreeAction::CopyCreate => this.copy(sql, window, cx),
+                Ok(definition) if action == TreeAction::EditDefinition => {
+                    match edit_script(&*dialect, &database, &object, &definition) {
+                        Ok(script) => {
+                            this.open_query_in(&connection, &database, &script, window, cx)
+                        }
+                        Err(error) => notify_error(window, cx, error),
+                    }
+                }
                 Ok(sql) => show_sql(window, cx, title, sql),
                 Err(error) => notify_error(window, cx, error),
             });

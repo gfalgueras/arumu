@@ -100,6 +100,37 @@ async fn objects(driver: &Connection, db: &str, statements: Vec<String>, kinds: 
     }
     // A table is not one of them, and nothing is made twice.
     assert!(found.iter().all(|o| o.name != "pets"), "{found:?}");
+    // Each one can be written again from its definition, and is the same afterwards.
+    for object in &found {
+        let definition = driver.object_definition(db, object).await.unwrap();
+        let script = sql::objects::edit_script(&**driver, db, object, &definition).unwrap();
+        let statements: Vec<String> = sql::split_statements(&script, driver.syntax())
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        run(driver, Some(db), statements)
+            .await
+            .unwrap_or_else(|e| panic!("{object:?}: {e}\n{script}"));
+    }
+    let mut again = driver.objects(db).await.unwrap();
+    again.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut before = found.clone();
+    before.sort_by(|a, b| a.name.cmp(&b.name));
+    assert_eq!(again, before);
+    // What the engine can hold has a template to start from, and the ones that stand alone run.
+    for kind in sql::objects::object_kinds(driver.syntax()) {
+        let template = sql::objects::new_object(&**driver, db, *kind).unwrap();
+        if *kind != ObjectKind::Trigger {
+            let statements: Vec<String> = sql::split_statements(&template, driver.syntax())
+                .into_iter()
+                .map(str::to_owned)
+                .collect();
+            run(driver, Some(db), statements)
+                .await
+                .unwrap_or_else(|e| panic!("{kind:?}: {e}\n{template}"));
+        }
+    }
+    let found = driver.objects(db).await.unwrap();
     // A trigger goes before the function it runs.
     let mut found = found;
     found.sort_by_key(|o| o.kind != ObjectKind::Trigger);
@@ -950,4 +981,47 @@ async fn mysql_through_ssh() {
 #[tokio::test(flavor = "multi_thread")]
 async fn postgres_through_ssh() {
     through_ssh("postgres", "ARUMU_TEST_PG").await;
+}
+
+/// A routine written the way a MySQL script writes one, with DELIMITER, runs and is listed.
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_runs_a_script_with_a_delimiter() {
+    let Some(driver) = server("mysql", "ARUMU_TEST_MYSQL").await else {
+        eprintln!("skipped: ARUMU_TEST_MYSQL is not set");
+        return;
+    };
+    let db = "arumu_objects_delimiter";
+    let _ = run(&driver, None, vec![driver.drop_database_sql(db).unwrap()]).await;
+    run(
+        &driver,
+        None,
+        vec![driver.create_database_sql(db, None, None).unwrap()],
+    )
+    .await
+    .unwrap();
+    let script = "DELIMITER //\n\
+        CREATE PROCEDURE answer() BEGIN\n  SELECT 40;\n  SELECT 2;\nEND//\n\
+        DELIMITER ;\n\
+        CREATE TABLE t (id INT);\n";
+    let statements: Vec<String> = sql::split_statements(script, driver.syntax())
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+    assert_eq!(statements.len(), 2, "{statements:?}");
+    run(&driver, Some(db), statements).await.unwrap();
+    let objects = driver.objects(db).await.unwrap();
+    assert!(
+        objects
+            .iter()
+            .any(|o| o.kind == ObjectKind::Procedure && o.name == "answer"),
+        "{objects:?}"
+    );
+    let called = driver
+        .execute(Some(db), &["CALL answer()".to_owned()], &Default::default())
+        .await
+        .unwrap();
+    assert!(called[0].outcome.is_ok(), "{:?}", called[0].outcome);
+    run(&driver, None, vec![driver.drop_database_sql(db).unwrap()])
+        .await
+        .unwrap();
 }
