@@ -27,6 +27,7 @@ pub(crate) enum TreeAction {
     CopyName,
     CopyCreate,
     CreateDatabase,
+    AlterDatabase,
     DropDatabase,
     CreateTable,
     RenameTable,
@@ -47,6 +48,7 @@ impl TreeAction {
             TreeAction::CopyName => "tree.copy_name",
             TreeAction::CopyCreate => "tree.copy_create",
             TreeAction::CreateDatabase => "tree.create_database",
+            TreeAction::AlterDatabase => "tree.alter_database",
             TreeAction::DropDatabase => "tree.drop_database",
             TreeAction::CreateTable => "tree.create_table",
             TreeAction::RenameTable => "tree.rename_table",
@@ -59,7 +61,7 @@ impl TreeAction {
 
 /// The entries of a line, in groups that the menu separates. `manage` is whether the engine
 /// lets databases be created and dropped.
-pub(crate) fn actions(node: &Node, manage: bool) -> Vec<Vec<TreeAction>> {
+pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAction>> {
     use TreeAction::*;
     match node {
         Node::Connection { connected, .. } => vec![
@@ -76,6 +78,11 @@ pub(crate) fn actions(node: &Node, manage: bool) -> Vec<Vec<TreeAction>> {
             vec![CreateTable],
             vec![Refresh],
             vec![CopyName],
+            if manage && alter {
+                vec![AlterDatabase]
+            } else {
+                vec![]
+            },
             if manage { vec![DropDatabase] } else { vec![] },
         ],
         Node::Table { .. } => vec![
@@ -95,9 +102,10 @@ pub(crate) fn menu(
     workspace: &WeakEntity<Workspace>,
     node: &Node,
     manage: bool,
+    alter: bool,
     mut menu: PopupMenu,
 ) -> PopupMenu {
-    for (index, group) in actions(node, manage).into_iter().enumerate() {
+    for (index, group) in actions(node, manage, alter).into_iter().enumerate() {
         if index > 0 {
             menu = menu.separator();
         }
@@ -167,8 +175,14 @@ impl Workspace {
                 self.activate(view, window, cx);
             }
             (TreeAction::CreateDatabase, Node::Connection { name, .. }) => {
-                self.create_database(name, window, cx)
+                self.open_database_form(name, None, window, cx)
             }
+            (
+                TreeAction::AlterDatabase,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.open_database_form(connection, Some(name.clone()), window, cx),
             (
                 TreeAction::DropDatabase,
                 Node::Database {
@@ -237,9 +251,10 @@ impl Workspace {
     }
 
     /// Asks for the name of a new database and creates it.
-    pub(crate) fn create_database(
+    pub(crate) fn open_database_form(
         &mut self,
         connection: &str,
+        existing: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -248,13 +263,26 @@ impl Workspace {
         };
         let (driver, connection) = (session.driver.clone(), connection.to_owned());
         let listed = driver.clone();
+        self.new_database = None;
         cx.spawn_in(window, async move |this, cx| {
             // Without the list the form still works, with the server's default.
             let collations = backend::run(async move { listed.collations().await })
                 .await
                 .unwrap_or_default();
+            // What an existing database has now.
+            let reading = driver.clone();
+            let known = existing.clone();
+            let current = match known {
+                Some(name) => backend::run(async move { reading.database_collation(&name).await })
+                    .await
+                    .ok()
+                    .flatten(),
+                None => None,
+            };
+            let existing = existing.map(|name| (name, current));
+            let alter = existing.is_some();
             let _ = this.update_in(cx, |this, window, cx| {
-                let form = cx.new(|cx| DatabaseForm::new(driver, collations, window, cx));
+                let form = cx.new(|cx| DatabaseForm::new(driver, existing, collations, window, cx));
                 cx.subscribe_in(
                     &form,
                     window,
@@ -270,7 +298,11 @@ impl Workspace {
                 this.new_database = Some(form.clone());
                 window.open_dialog(cx, move |dialog, _, _| {
                     dialog
-                        .title(tr("tree.create_database"))
+                        .title(tr(if alter {
+                            "tree.alter_database"
+                        } else {
+                            "tree.create_database"
+                        }))
                         .w(px(480.))
                         .child(form.clone())
                 });
@@ -595,7 +627,7 @@ mod tests {
             name: "t".into(),
             size: 0,
         };
-        let all: Vec<TreeAction> = actions(&table, true).into_iter().flatten().collect();
+        let all: Vec<TreeAction> = actions(&table, true, true).into_iter().flatten().collect();
         assert!(all.contains(&TreeAction::CopyCreate));
         assert!(all.contains(&TreeAction::OpenStructure));
 
@@ -604,11 +636,17 @@ mod tests {
             name: "d".into(),
             expanded: false,
         };
-        let all: Vec<TreeAction> = actions(&database, true).into_iter().flatten().collect();
+        let all: Vec<TreeAction> = actions(&database, true, true)
+            .into_iter()
+            .flatten()
+            .collect();
         assert!(!all.contains(&TreeAction::CopyCreate));
         assert!(all.contains(&TreeAction::DropDatabase));
         // Not where the engine has no databases to drop.
-        let all: Vec<TreeAction> = actions(&database, false).into_iter().flatten().collect();
+        let all: Vec<TreeAction> = actions(&database, false, true)
+            .into_iter()
+            .flatten()
+            .collect();
         assert!(!all.contains(&TreeAction::DropDatabase));
 
         // A connection that is not open can be opened, not closed or refreshed.
@@ -616,7 +654,7 @@ mod tests {
             name: "c".into(),
             connected: false,
         };
-        let all: Vec<TreeAction> = actions(&closed, true).into_iter().flatten().collect();
+        let all: Vec<TreeAction> = actions(&closed, true, true).into_iter().flatten().collect();
         assert!(all.contains(&TreeAction::Connect));
         assert!(!all.contains(&TreeAction::CreateDatabase));
         assert!(!all.contains(&TreeAction::Disconnect));

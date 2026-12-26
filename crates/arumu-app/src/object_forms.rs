@@ -15,9 +15,12 @@ use crate::structure_forms::{Choice, choice, field, input, save_button, selected
 /// The statements a form wants run, or why it cannot say them, and the name it was given.
 pub struct Run(pub Result<Vec<String>>, pub String);
 
-/// A new database: its name and, where the engine has them, a collation.
+/// A new database: its name and, where the engine has them, a collation. Or an existing one,
+/// whose collation is changed.
 pub struct DatabaseForm {
     driver: Connection,
+    /// The database being changed, if it is not a new one.
+    existing: Option<String>,
     name: gpui::Entity<InputState>,
     collations: Vec<Collation>,
     collation: Choice,
@@ -28,6 +31,7 @@ impl EventEmitter<Run> for DatabaseForm {}
 impl DatabaseForm {
     pub fn new(
         driver: Connection,
+        existing: Option<(String, Option<String>)>,
         collations: Vec<Collation>,
         window: &mut Window,
         cx: &mut Context<Self>,
@@ -39,10 +43,15 @@ impl DatabaseForm {
                 .iter()
                 .map(|c| SharedString::from(format!("{} ({})", c.name, c.charset))),
         );
+        let current = existing
+            .as_ref()
+            .and_then(|(_, collation)| collation.as_deref())
+            .and_then(|current| collations.iter().position(|c| c.name == current));
         DatabaseForm {
             driver,
-            name: input("", window, cx),
-            collation: choice(labels, 0, window, cx),
+            name: input(existing.as_ref().map_or("", |(name, _)| name), window, cx),
+            collation: choice(labels, current.map_or(0, |i| i + 1), window, cx),
+            existing: existing.map(|(name, _)| name),
             collations,
         }
     }
@@ -52,11 +61,14 @@ impl DatabaseForm {
         let picked = selected(&self.collation, cx)
             .checked_sub(1)
             .and_then(|i| self.collations.get(i));
-        let built = self.driver.create_database_sql(
-            &name,
+        let (charset, collation) = (
             picked.map(|c| c.charset.as_str()),
             picked.map(|c| c.name.as_str()),
         );
+        let built = match &self.existing {
+            Some(existing) => self.driver.alter_database_sql(existing, charset, collation),
+            None => self.driver.create_database_sql(&name, charset, collation),
+        };
         cx.emit(Run(built.map(|sql| vec![sql]), name));
     }
 
@@ -64,6 +76,24 @@ impl DatabaseForm {
     pub(crate) fn set_name(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.name
             .update(cx, |input, cx| input.set_value(name.to_owned(), window, cx));
+    }
+
+    /// Picks a collation of the list by name, as a click on it would.
+    #[cfg(test)]
+    pub(crate) fn pick_collation(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = self
+            .collations
+            .iter()
+            .position(|c| c.name == name)
+            .expect("a collation of the list");
+        self.collation.update(cx, |state, cx| {
+            state.set_selected_index(Some(gpui_component::IndexPath::new(at + 1)), window, cx)
+        });
     }
 }
 
@@ -73,7 +103,13 @@ impl Render for DatabaseForm {
             .then(|| field("db.collation", Select::new(&self.collation)));
         v_flex()
             .gap_3()
-            .child(field("schema.name", Input::new(&self.name)))
+            .children(match &self.existing {
+                Some(name) => Some(field(
+                    "schema.name",
+                    gpui::div().child(SharedString::from(name.clone())),
+                )),
+                None => Some(field("schema.name", Input::new(&self.name))),
+            })
             .children(collation)
             .child(save_button(cx, Self::submit))
     }

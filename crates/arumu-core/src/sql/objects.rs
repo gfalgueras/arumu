@@ -71,6 +71,30 @@ pub fn create_database<D: Dialect + ?Sized>(
     }
 }
 
+/// Changes the character set and collation new tables of a database get. MySQL only.
+pub fn alter_database<D: Dialect + ?Sized>(
+    dialect: &D,
+    name: &str,
+    charset: Option<&str>,
+    collation: Option<&str>,
+) -> Result<String> {
+    named("a database", name)?;
+    let options = character_set(charset, collation)?;
+    match dialect.syntax() {
+        Syntax::MySql if options.is_empty() => {
+            Err(Error::Invalid("pick a collation to change to".into()))
+        }
+        Syntax::MySql => Ok(format!(
+            "ALTER DATABASE {}{options}",
+            dialect.escape_identifier(name.trim())
+        )),
+        Syntax::Postgres => Err(Error::Invalid(
+            "PostgreSQL cannot change the encoding of a database".into(),
+        )),
+        Syntax::Sqlite => no_databases(),
+    }
+}
+
 pub fn drop_database<D: Dialect + ?Sized>(dialect: &D, name: &str) -> Result<String> {
     named("a database", name)?;
     match dialect.syntax() {

@@ -221,6 +221,34 @@ async fn mysql_databases() {
         .await
         .unwrap();
 
+    // A database's collation is read and changed.
+    let name = "arumu_objects_alter";
+    let _ = run(&driver, None, vec![driver.drop_database_sql(name).unwrap()]).await;
+    let create = driver
+        .create_database_sql(name, Some("latin1"), Some("latin1_swedish_ci"))
+        .unwrap();
+    run(&driver, None, vec![create]).await.unwrap();
+    assert_eq!(
+        driver.database_collation(name).await.unwrap().as_deref(),
+        Some("latin1_swedish_ci")
+    );
+    let alter = driver
+        .alter_database_sql(name, Some("latin1"), Some("latin1_general_ci"))
+        .unwrap();
+    assert_eq!(
+        alter,
+        "ALTER DATABASE `arumu_objects_alter` CHARACTER SET latin1 COLLATE latin1_general_ci"
+    );
+    run(&driver, None, vec![alter]).await.unwrap();
+    assert_eq!(
+        driver.database_collation(name).await.unwrap().as_deref(),
+        Some("latin1_general_ci")
+    );
+    assert!(driver.alter_database_sql(name, None, None).is_err());
+    run(&driver, None, vec![driver.drop_database_sql(name).unwrap()])
+        .await
+        .unwrap();
+
     // Collations come with their character set, one of them the default.
     let collations = driver.collations().await.unwrap();
     assert!(collations.iter().any(|c| c.charset == "utf8mb4"));

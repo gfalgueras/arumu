@@ -192,6 +192,13 @@ impl Workspace {
             .sessions
             .get(manage)
             .is_some_and(|s| s.driver.can_manage_databases());
+        let alter = self
+            .sessions
+            .get(match &node {
+                Node::Connection { name, .. } => name,
+                Node::Database { connection, .. } | Node::Table { connection, .. } => connection,
+            })
+            .is_some_and(|s| s.driver.can_alter_database());
         let row = h_flex()
             .id(index)
             .relative()
@@ -395,7 +402,7 @@ impl Workspace {
             }
         };
         element.context_menu(move |menu, _, _| {
-            crate::tree_menu::menu(&workspace, &menu_node, manage, menu)
+            crate::tree_menu::menu(&workspace, &menu_node, manage, alter, menu)
         })
     }
 

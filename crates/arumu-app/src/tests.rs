@@ -1068,7 +1068,9 @@ fn create_and_drop_databases_from_the_tree(cx: &mut TestAppContext) {
 
     // The form names the database, and the tree then lists it.
     cx.update(|window, cx| {
-        workspace.update(cx, |this, cx| this.create_database(&name, window, cx))
+        workspace.update(cx, |this, cx| {
+            this.open_database_form(&name, None, window, cx)
+        })
     });
     wait(cx, "the form", |cx| {
         cx.read(|cx| workspace.read(cx).new_database.is_some())
@@ -1087,6 +1089,33 @@ fn create_and_drop_databases_from_the_tree(cx: &mut TestAppContext) {
                 .iter()
                 .any(|d| d == created)
         })
+    });
+
+    // Its collation is changed through the same form.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_database_form(&name, Some(created.to_owned()), window, cx)
+        })
+    });
+    wait(cx, "the form", |cx| {
+        cx.read(|cx| workspace.read(cx).new_database.is_some())
+    });
+    let form = cx.read(|cx| workspace.read(cx).new_database.clone().unwrap());
+    cx.update(|window, cx| {
+        form.update(cx, |form, cx| {
+            form.pick_collation("latin1_general_ci", window, cx);
+            form.submit(cx);
+        })
+    });
+    let (server, database) = (app.driver.clone(), created.to_owned());
+    wait(cx, "the collation", |cx| {
+        let (server, database) = (server.clone(), database.clone());
+        let result = crate::backend::run(async move { server.database_collation(&database).await });
+        cx.foreground_executor()
+            .block_test(result)
+            .unwrap()
+            .as_deref()
+            == Some("latin1_general_ci")
     });
 
     // Dropping asks first, and then the database is gone from the tree.

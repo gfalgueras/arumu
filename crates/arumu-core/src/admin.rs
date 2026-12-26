@@ -236,6 +236,22 @@ pub trait Admin: Dialect + Send + Sync {
     ) -> Result<String> {
         objects::create_database(self, name, charset, collation)
     }
+    /// Whether the character set or collation of a database can be changed.
+    fn can_alter_database(&self) -> bool {
+        self.syntax() == Syntax::MySql
+    }
+    /// The collation a database gives its new tables, where the engine has one.
+    async fn database_collation(&self, _database: &str) -> Result<Option<String>> {
+        Ok(None)
+    }
+    fn alter_database_sql(
+        &self,
+        name: &str,
+        charset: Option<&str>,
+        collation: Option<&str>,
+    ) -> Result<String> {
+        objects::alter_database(self, name, charset, collation)
+    }
     fn drop_database_sql(&self, name: &str) -> Result<String> {
         objects::drop_database(self, name)
     }

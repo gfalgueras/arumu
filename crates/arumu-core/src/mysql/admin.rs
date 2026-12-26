@@ -519,6 +519,22 @@ impl Admin for MySqlDriver {
         true
     }
 
+    async fn database_collation(&self, database: &str) -> Result<Option<String>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .exec(
+                "SELECT DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA \
+                 WHERE SCHEMA_NAME = ?",
+                (database,),
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .next()
+            .map(|r| string(&mut r.unwrap().into_iter())))
+    }
+
     async fn collations(&self) -> Result<Vec<Collation>> {
         let rows: Vec<Row> = self
             .conn(None)
