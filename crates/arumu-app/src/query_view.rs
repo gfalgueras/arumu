@@ -1,5 +1,6 @@
 //! The SQL editor and its results.
 
+use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -8,10 +9,13 @@ use arumu_core::storage::{HistoryEntry, Storage};
 use arumu_core::{CancelHandle, Connection, QueryOutput, StatementRun};
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, InteractiveElement as _, IntoElement,
-    ParentElement as _, Render, SharedString, Styled as _, Subscription, Window, div, px,
+    ParentElement as _, PathPromptOptions, Render, SharedString, Styled as _, Subscription, Window,
+    div, px,
 };
+use gpui_component::WindowExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::input::{Editor, EditorState, InputEvent};
+use gpui_component::notification::Notification;
 use gpui_component::resizable::{ResizableState, resizable_panel, v_resizable};
 use gpui_component::tab::{Tab, TabBar};
 use gpui_component::table::TableState;
@@ -52,6 +56,8 @@ pub struct QueryView {
     /// Sizes of the editor and the results, shared by all tabs.
     split: Entity<ResizableState>,
     editor_height: f32,
+    /// The file the script was opened from or saved to.
+    pub(crate) file: Option<PathBuf>,
     _subscription: Subscription,
 }
 
@@ -94,6 +100,7 @@ impl QueryView {
             cancel: None,
             split: shared.split,
             editor_height: shared.editor_height,
+            file: None,
             _subscription: subscription,
         }
     }
@@ -152,6 +159,82 @@ impl QueryView {
         };
         let statements = statement.map(|s| format!("{explain} {s}"));
         self.run(statements.into_iter().collect(), false, window, cx);
+    }
+
+    /// Asks for a `.sql` file and puts its text in the editor.
+    pub(crate) fn choose_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.open_file(path, window, cx));
+        })
+        .detach();
+    }
+
+    /// Replaces the script with the text of a file.
+    pub(crate) fn open_file(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let read = path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let text = cx
+                .background_spawn(async move { std::fs::read_to_string(read) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| match text {
+                Ok(text) => {
+                    this.editor
+                        .update(cx, |editor, cx| editor.set_value(text, window, cx));
+                    this.file = Some(path);
+                    cx.emit(QueryEvent::Edited);
+                    cx.notify();
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
+    }
+
+    /// Writes the script to the file it came from, or asks where to put it.
+    pub(crate) fn save_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.file.clone() {
+            return self.save_to(path, window, cx);
+        }
+        let home = std::env::home_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&home, Some("untitled.sql"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| this.save_to(path, window, cx));
+        })
+        .detach();
+    }
+
+    pub(crate) fn save_to(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.sql(cx);
+        let target = path.clone();
+        cx.spawn_in(window, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move { std::fs::write(target, text) })
+                .await;
+            let _ = this.update_in(cx, |this, window, cx| match result {
+                Ok(()) => {
+                    this.file = Some(path);
+                    window.push_notification(Notification::success(tr("query.saved")), cx);
+                    cx.notify();
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// Lays out the selection, or the whole script when nothing is selected.
@@ -409,6 +492,22 @@ impl Render for QueryView {
                             .label(tr("query.explain"))
                             .disabled(disabled)
                             .on_click(cx.listener(|this, _, window, cx| this.explain(window, cx))),
+                    )
+                    .child(
+                        Button::new("open-file")
+                            .icon(KitIcon::FolderOpen)
+                            .tooltip(tr("query.open_file"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.choose_file(window, cx)),
+                            ),
+                    )
+                    .child(
+                        Button::new("save-file")
+                            .icon(KitIcon::Save)
+                            .tooltip(tr("query.save_file"))
+                            .on_click(
+                                cx.listener(|this, _, window, cx| this.save_file(window, cx)),
+                            ),
                     )
                     .child(
                         Button::new("format")

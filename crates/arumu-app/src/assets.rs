@@ -26,7 +26,9 @@ gpui_kit_assets::icon_assets!(
         Cog,
         SquareFunction,
         CalendarClock,
-        WandSparkles
+        WandSparkles,
+        FolderOpen,
+        Save
     ]
 );
 
@@ -77,6 +79,8 @@ mod tests {
             "square-function",
             "calendar-clock",
             "wand-sparkles",
+            "folder-open",
+            "save",
             "plus",
             "refresh-cw",
             "settings",

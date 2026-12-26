@@ -420,6 +420,20 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
     );
     assert!(formatted.contains("WHERE"), "{formatted}");
 
+    // A script is saved to a file and read back into the editor.
+    let file = std::env::temp_dir().join(format!("arumu-ui-script-{}.sql", std::process::id()));
+    let path = file.clone();
+    cx.update(|window, cx| query.update(cx, |this, cx| this.save_to(path, window, cx)));
+    wait(cx, "the file", |cx| {
+        file.exists() && cx.read(|cx| query.read(cx).file.as_ref() == Some(&file))
+    });
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), formatted);
+    std::fs::write(&file, "SELECT 'from a file';").unwrap();
+    let path = file.clone();
+    cx.update(|window, cx| query.update(cx, |this, cx| this.open_file(path, window, cx)));
+    wait(cx, "the text", |cx| text(cx) == "SELECT 'from a file';");
+    std::fs::remove_file(&file).unwrap();
+
     // One history entry per statement, newest first.
     let history = Storage::new(&dir).history().unwrap();
     assert_eq!(history.len(), 3);
