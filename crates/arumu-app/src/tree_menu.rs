@@ -3,8 +3,9 @@
 use arumu_core::sql::objects::Template;
 use arumu_core::{CancelHandle, DbObject, ObjectKind};
 use gpui::{
-    AppContext as _, ClipboardItem, Context, ParentElement as _, PathPromptOptions, SharedString,
-    Styled as _, WeakEntity, Window, div, px,
+    AppContext as _, ClipboardItem, Context, InteractiveElement as _, ParentElement as _,
+    PathPromptOptions, SharedString, StatefulInteractiveElement as _, Styled as _, WeakEntity,
+    Window, div, px,
 };
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
@@ -61,6 +62,8 @@ pub(crate) enum TreeAction {
     ExportDatabase,
     /// The version and other facts the server gives about itself.
     ServerInfo,
+    /// How often each kind of command ran.
+    CommandStatistics,
     /// Checks, analyzes or optimizes several tables of the database.
     Maintenance,
 }
@@ -95,6 +98,7 @@ impl TreeAction {
             TreeAction::RunFile => "tree.run_file",
             TreeAction::ExportDatabase => "tree.export_database",
             TreeAction::ServerInfo => "tree.server_info",
+            TreeAction::CommandStatistics => "tree.command_statistics",
             TreeAction::Maintenance => "tree.maintenance",
             TreeAction::Generate(Template::Select) => "tree.generate_select",
             TreeAction::Generate(Template::Insert) => "tree.generate_insert",
@@ -116,7 +120,9 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
                 vec![Connect]
             },
             vec![Edit],
-            if *connected {
+            if *connected && manage {
+                vec![Refresh, CollapseAll, ServerInfo, CommandStatistics]
+            } else if *connected {
                 vec![Refresh, CollapseAll, ServerInfo]
             } else {
                 vec![]
@@ -219,6 +225,9 @@ impl Workspace {
             }
             (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
                 self.open_server_info(name, window, cx)
+            }
+            (TreeAction::CommandStatistics, Node::Connection { name, .. }) => {
+                self.open_command_statistics(name, window, cx)
             }
             (TreeAction::ExportConnections, Node::Connection { .. }) => {
                 self.export_connections(window, cx)
@@ -487,44 +496,46 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.open_facts(connection, false, window, cx)
+    }
+
+    /// Shows how often each kind of command ran on the server.
+    pub(crate) fn open_command_statistics(
+        &mut self,
+        connection: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_facts(connection, true, window, cx)
+    }
+
+    fn open_facts(
+        &mut self,
+        connection: &str,
+        statistics: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.sessions.get(connection) else {
             return;
         };
         let driver = session.driver.clone();
-        let title = SharedString::from(connection.to_owned());
+        let title = SharedString::from(if statistics {
+            tr("tree.command_statistics").to_string()
+        } else {
+            connection.to_owned()
+        });
         cx.spawn_in(window, async move |this, cx| {
-            let info = backend::run(async move { driver.server_info().await }).await;
-            let _ = this.update_in(cx, |_, window, cx| match info {
-                Ok(info) => {
-                    window.open_dialog(cx, move |dialog, _, cx| {
-                        let mono = cx.theme().mono_font_family.clone();
-                        let muted = cx.theme().muted_foreground;
-                        let lines = info.iter().map(|(name, value)| {
-                            h_flex()
-                                .gap_3()
-                                .child(
-                                    div()
-                                        .w(px(120.))
-                                        .flex_none()
-                                        .text_sm()
-                                        .text_color(muted)
-                                        .child(SharedString::from(name.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w_0()
-                                        .font_family(mono.clone())
-                                        .text_sm()
-                                        .child(SharedString::from(value.clone())),
-                                )
-                        });
-                        dialog
-                            .title(title.clone())
-                            .w(px(520.))
-                            .child(v_flex().gap_2().children(lines))
-                    });
+            let facts = backend::run(async move {
+                if statistics {
+                    driver.command_statistics().await
+                } else {
+                    driver.server_info().await
                 }
+            })
+            .await;
+            let _ = this.update_in(cx, |_, window, cx| match facts {
+                Ok(facts) => show_facts(window, cx, title, facts),
                 Err(error) => notify_error(window, cx, error),
             });
         })
@@ -1155,6 +1166,47 @@ impl Workspace {
         cx.write_to_clipboard(ClipboardItem::new_string(text));
         window.push_notification(Notification::info(tr("tree.copied")), cx);
     }
+}
+
+/// A dialog with a name and a value on each line.
+fn show_facts(
+    window: &mut Window,
+    cx: &mut gpui::App,
+    title: SharedString,
+    facts: Vec<(String, String)>,
+) {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let mono = cx.theme().mono_font_family.clone();
+        let muted = cx.theme().muted_foreground;
+        let lines = facts.iter().map(|(name, value)| {
+            h_flex()
+                .gap_3()
+                .child(
+                    div()
+                        .w(px(140.))
+                        .flex_none()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(SharedString::from(name.clone())),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .font_family(mono.clone())
+                        .text_sm()
+                        .child(SharedString::from(value.clone())),
+                )
+        });
+        dialog.title(title.clone()).w(px(520.)).child(
+            v_flex()
+                .id("facts")
+                .gap_2()
+                .max_h(px(420.))
+                .overflow_y_scroll()
+                .children(lines),
+        )
+    });
 }
 
 #[cfg(test)]

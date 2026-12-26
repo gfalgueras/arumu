@@ -33,6 +33,21 @@ async fn databases(driver: &Connection) {
     let _ = run(driver, None, vec![driver.drop_database_sql(name).unwrap()]).await;
     assert!(driver.can_manage_databases());
 
+    // The commands that ran so far are counted, with their share.
+    let commands = driver.command_statistics().await.unwrap();
+    if driver.syntax() == sql::Syntax::MySql {
+        assert!(
+            commands
+                .iter()
+                .any(|(name, _)| name == "create_db" || name == "select" || name == "drop_db"),
+            "{commands:?}"
+        );
+    }
+    assert!(
+        commands.iter().all(|(_, value)| value.ends_with('%')),
+        "{commands:?}"
+    );
+
     assert!(driver.create_database_sql("  ", None, None).is_err());
     assert!(
         driver

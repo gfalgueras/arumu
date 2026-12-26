@@ -285,6 +285,8 @@ pub trait Admin: Dialect + Send + Sync {
     async fn kill_process(&self, id: u64) -> Result<()>;
     /// What the server says about itself: version, user, port and the like, as name and value.
     async fn server_info(&self) -> Result<Vec<(String, String)>>;
+    /// How often each kind of command ran since the server started, as name and "count · share".
+    async fn command_statistics(&self) -> Result<Vec<(String, String)>>;
     /// Settings, then runtime counters.
     async fn variables(&self) -> Result<(Rows, Rows)>;
     fn maintenance_operations(&self) -> &'static [&'static str];
@@ -383,6 +385,20 @@ pub trait Admin: Dialect + Send + Sync {
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>>;
 }
 
+/// `counts` without the zeros, the most frequent first, each with its share of the total.
+pub(crate) fn shares(mut counts: Vec<(String, u64)>) -> Vec<(String, String)> {
+    counts.retain(|(_, n)| *n > 0);
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    let total: u64 = counts.iter().map(|(_, n)| n).sum();
+    counts
+        .into_iter()
+        .map(|(name, n)| {
+            let share = n as f64 * 100. / total.max(1) as f64;
+            (name, format!("{n} · {share:.1}%"))
+        })
+        .collect()
+}
+
 /// The columns of the first row of `rows`, as name and value.
 pub(crate) fn first_row(rows: &Rows) -> Vec<(String, String)> {
     let Some(row) = rows.rows.first() else {
@@ -396,6 +412,30 @@ pub(crate) fn first_row(rows: &Rows) -> Vec<(String, String)> {
             _ => None,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod share_tests {
+    use super::shares;
+
+    #[test]
+    fn orders_by_count_and_gives_the_share() {
+        let counts = vec![
+            ("update".to_owned(), 1),
+            ("select".to_owned(), 6),
+            ("insert".to_owned(), 3),
+            ("drop".to_owned(), 0),
+        ];
+        assert_eq!(
+            shares(counts),
+            [
+                ("select".to_owned(), "6 · 60.0%".to_owned()),
+                ("insert".to_owned(), "3 · 30.0%".to_owned()),
+                ("update".to_owned(), "1 · 10.0%".to_owned()),
+            ]
+        );
+        assert!(shares(Vec::new()).is_empty());
+    }
 }
 
 #[cfg(test)]

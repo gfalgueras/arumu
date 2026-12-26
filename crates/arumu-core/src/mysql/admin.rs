@@ -9,7 +9,7 @@ use mysql_async::{Conn, Params, Row};
 
 use super::{MySqlDriver, optional_string, string, to_rows};
 use crate::admin::{
-    Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, first_row,
+    Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, first_row, shares,
 };
 use crate::sql::objects;
 use crate::{
@@ -458,6 +458,22 @@ impl Admin for MySqlDriver {
 
     async fn kill_process(&self, id: u64) -> Result<()> {
         self.text_rows(&format!("KILL {id}")).await.map(drop)
+    }
+
+    async fn command_statistics(&self) -> Result<Vec<(String, String)>> {
+        let status = self.text_rows("SHOW GLOBAL STATUS LIKE 'Com\\_%'").await?;
+        let counts = status
+            .rows
+            .iter()
+            .filter_map(|row| match (row.first(), row.get(1)) {
+                (Some(Value::Text(name)), Some(Value::Text(count))) => Some((
+                    name.strip_prefix("Com_").unwrap_or(name).to_owned(),
+                    count.parse().unwrap_or(0),
+                )),
+                _ => None,
+            })
+            .collect();
+        Ok(shares(counts))
     }
 
     async fn server_info(&self) -> Result<Vec<(String, String)>> {

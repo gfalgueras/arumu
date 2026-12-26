@@ -589,6 +589,10 @@ impl Admin for SqliteDriver {
         Self::unsupported()
     }
 
+    async fn command_statistics(&self) -> Result<Vec<(String, String)>> {
+        Self::unsupported()
+    }
+
     async fn server_info(&self) -> Result<Vec<(String, String)>> {
         self.with(|conn| {
             let sql = "SELECT sqlite_version() AS Version, \

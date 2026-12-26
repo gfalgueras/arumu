@@ -13,7 +13,7 @@ use tokio_postgres::types::private::BytesMut;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
-use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, first_row};
+use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, first_row, shares};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
     Admin, CancelHandle, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver, Error,
@@ -925,6 +925,19 @@ impl Admin for PostgresDriver {
     async fn kill_process(&self, id: u64) -> Result<()> {
         let sql = format!("SELECT pg_terminate_backend({id})");
         self.logged(None, &sql).await.map(drop)
+    }
+
+    async fn command_statistics(&self) -> Result<Vec<(String, String)>> {
+        // The server keeps no count of statements by kind, only of the rows each kind touched.
+        let sql = "SELECT tup_returned::text AS returned, tup_fetched::text AS fetched, \
+                   tup_inserted::text AS inserted, tup_updated::text AS updated, \
+                   tup_deleted::text AS deleted FROM pg_stat_database \
+                   WHERE datname = current_database()";
+        let counts = first_row(&self.logged(None, sql).await?)
+            .into_iter()
+            .map(|(name, count)| (name, count.parse().unwrap_or(0)))
+            .collect();
+        Ok(shares(counts))
     }
 
     async fn server_info(&self) -> Result<Vec<(String, String)>> {
