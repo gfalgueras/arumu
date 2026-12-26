@@ -62,16 +62,16 @@ The tests have also passed against MySQL 8.4 (`caching_sha2_password`, no TLS); 
 - A script stops at the first failing statement unless the "Continue after errors" box of the tab is ticked (the Electron app always runs the rest).
 - Pending structure changes run in the order they were made, each as its own statement, and can be undone one by one. PostgreSQL and SQLite apply all or none; MySQL keeps those that ran.
 - In the new-row form an empty field takes the column's default; type `''` for an empty string.
-- SQLite can add, rename and drop columns and manage indexes. Changes that need the table rebuilt, including foreign keys, are refused.
+- SQLite makes the changes it cannot do in place (type, nullability, default or position of a column, dropping a key column, foreign keys, the primary key) by building the table again and copying the rows (`sqlite/rebuild.rs`; the script is shown first and runs as one transaction). A table with checks, collations, generated columns, partial or expression indexes is refused rather than losing them.
 - PostgreSQL shows the `public` schema only (as before), and connects without TLS (as before).
 - A result set keeps at most 200,000 rows, and says so when it is cut.
 - A new row is filled in a form, not in the grid.
 - Filter conditions are written into the search box as a `WHERE` text, where they can be adjusted.
 - Editing in a cell saves a value; `NULL`, SQL expressions and multi-line text are in the right-click menu (Edit…).
 - Structure is edited in dialogs, not in the cell: double-click a column (or its pencil) to open one. The type is picked from the engine's list (`Admin::column_types`), with its length and UNSIGNED (`supports_unsigned`, MySQL only) apart.
-- Indexes have no method (BTREE/HASH) column, since `IndexInfo` does not carry it.
+- Indexes carry a method, a prefix length (MySQL) and the order of each column; partitions are not listed.
 - The statement log is always newest first, and marks `UPDATE`, `DELETE` and `INSERT` without colouring whole lines.
-- Errors are not written to a log file in `~/.arumu`.
+- Statements are written to `queries.log` in `~/.arumu` only if the setting asks for it.
 - There is no welcome screen.
 - Quick filters from a cell do not escape `%` and `_` in a LIKE. A new PostgreSQL database takes an encoding, not a collation, and its encoding cannot be altered. A script file (Run SQL file) stops at the first failing statement and says which.
 
@@ -102,6 +102,12 @@ Done:
   - SQL editor: Ctrl+/ comment, Ctrl+Shift+F format (`sql/edit.rs`), open and save `.sql` files
   - Structure: table options (engine, row format, collation, comment, auto-increment; the comment on PostgreSQL), column default by kind and ON UPDATE (`default_kind.rs`)
 - [x] RPM and DEB packages; CI workflow
+- [x] The rest of the HeidiSQL inventory ([heidisql-gap.md](heidisql-gap.md) ticks each item), also one commit each. Beyond the list above:
+  - Connections: colour and comment, password asked on each open, Unix socket, timeouts and startup script, TLS and compression, SSH tunnel, export and import of the saved list
+  - Server: details of the connection, command statistics, flush, users and privileges (`accounts.rs`, `accounts_dialog.rs`)
+  - Tables: check constraints, index method/prefix/order, SQLite rebuilds, comparing two tables (`compare.rs`), options of several tables at once (`bulk.rs`), copy to another database or server, find text in all tables (`search.rs`), table details
+  - Data: batch edits posted or dropped together (`batch.rs`), calendar and foreign key pickers in the cell editor, memo editor, hex view, files in and out of cells and as rows, auto refresh, export of rows or of a query result in any format and as Excel (`format.rs`, `xlsx.rs`), display options for the grids (`display.rs`)
+  - Editor: edit views and routines as scripts with `DELIMITER`, `:name` parameters, line editing, zoom, word wrap, options for font, tabs and guides, pinned tabs, reopen a closed tab
 
 Pending:
 
@@ -110,7 +116,7 @@ Pending:
 - [ ] Intel Macs, code signing and notarization, if needed
 - [x] First release of this version: v2.0.0 (2026-12-12)
 
-Not verified yet: saving to the system keyring; mouse interaction and visual appearance.
+Not verified yet: saving to the system keyring; mouse interaction and visual appearance (the recent dialogs and settings sections, pinning a tab with a right click, the confirmation on close).
 
 ## Performance
 
