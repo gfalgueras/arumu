@@ -1353,6 +1353,14 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         }
     }
 
+    // The server information opens in a dialog.
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.open_server_info("local", window, cx))
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| assert!(window.has_active_dialog(cx)));
+    cx.update(|window, cx| window.close_dialog(cx));
+
     // Maintenance runs on the tables ticked, and each answers for itself.
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {

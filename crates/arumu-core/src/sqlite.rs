@@ -589,6 +589,22 @@ impl Admin for SqliteDriver {
         Self::unsupported()
     }
 
+    async fn server_info(&self) -> Result<Vec<(String, String)>> {
+        self.with(|conn| {
+            let sql = "SELECT sqlite_version() AS Version, \
+                       (SELECT encoding FROM pragma_encoding) AS \"Character set\", \
+                       (SELECT file FROM pragma_database_list WHERE name = 'main') AS File";
+            let names = ["Version", "Character set", "File"];
+            let row = rows(conn, sql, &[])?.into_iter().next().unwrap_or_default();
+            Ok(names
+                .iter()
+                .zip(&row)
+                .map(|(name, value)| ((*name).to_owned(), text(Some(value))))
+                .collect())
+        })
+        .await
+    }
+
     async fn variables(&self) -> Result<(Rows, Rows)> {
         Self::unsupported()
     }

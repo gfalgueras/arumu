@@ -13,7 +13,7 @@ use tokio_postgres::types::private::BytesMut;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
-use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily};
+use crate::admin::{Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, first_row};
 use crate::sql::{Filter, Syntax, build_row_edit, parse_filter};
 use crate::{
     Admin, CancelHandle, ColumnInfo, ConnectionConfig, DbObject, Dialect, Driver, Error,
@@ -925,6 +925,16 @@ impl Admin for PostgresDriver {
     async fn kill_process(&self, id: u64) -> Result<()> {
         let sql = format!("SELECT pg_terminate_backend({id})");
         self.logged(None, &sql).await.map(drop)
+    }
+
+    async fn server_info(&self) -> Result<Vec<(String, String)>> {
+        let sql = "SELECT version() AS \"Version\", current_user::text AS \"User\", \
+                   current_database()::text AS \"Database\", \
+                   coalesce(inet_server_port()::text, '') AS \"Port\", \
+                   current_setting('server_encoding') AS \"Character set\", \
+                   (extract(epoch FROM now() - pg_postmaster_start_time())::bigint)::text \
+                   AS \"Uptime\"";
+        Ok(first_row(&self.logged(None, sql).await?))
     }
 
     async fn variables(&self) -> Result<(Rows, Rows)> {

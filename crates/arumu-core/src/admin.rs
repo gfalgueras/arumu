@@ -283,6 +283,8 @@ pub trait Admin: Dialect + Send + Sync {
     async fn cancel(&self, handle: &CancelHandle) -> Result<()>;
     async fn processes(&self) -> Result<Rows>;
     async fn kill_process(&self, id: u64) -> Result<()>;
+    /// What the server says about itself: version, user, port and the like, as name and value.
+    async fn server_info(&self) -> Result<Vec<(String, String)>>;
     /// Settings, then runtime counters.
     async fn variables(&self) -> Result<(Rows, Rows)>;
     fn maintenance_operations(&self) -> &'static [&'static str];
@@ -379,6 +381,21 @@ pub trait Admin: Dialect + Send + Sync {
     }
     /// Returns what the server answered, one line per message.
     async fn maintain(&self, database: &str, table: &str, operation: &str) -> Result<Vec<String>>;
+}
+
+/// The columns of the first row of `rows`, as name and value.
+pub(crate) fn first_row(rows: &Rows) -> Vec<(String, String)> {
+    let Some(row) = rows.rows.first() else {
+        return Vec::new();
+    };
+    rows.columns
+        .iter()
+        .zip(row)
+        .filter_map(|(name, value)| match value {
+            Value::Text(text) => Some((name.clone(), text.to_string())),
+            _ => None,
+        })
+        .collect()
 }
 
 #[cfg(test)]

@@ -4,11 +4,11 @@ use arumu_core::sql::objects::Template;
 use arumu_core::{CancelHandle, DbObject, ObjectKind};
 use gpui::{
     AppContext as _, ClipboardItem, Context, ParentElement as _, PathPromptOptions, SharedString,
-    WeakEntity, Window, px,
+    Styled as _, WeakEntity, Window, div, px,
 };
-use gpui_component::WindowExt as _;
 use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::notification::Notification;
+use gpui_component::{ActiveTheme as _, WindowExt as _, h_flex, v_flex};
 
 use crate::export_db::ExportDatabase;
 use crate::maintenance::Maintenance;
@@ -59,6 +59,8 @@ pub(crate) enum TreeAction {
     RunFile,
     /// Writes some of the tables of the database to a `.sql` file.
     ExportDatabase,
+    /// The version and other facts the server gives about itself.
+    ServerInfo,
     /// Checks, analyzes or optimizes several tables of the database.
     Maintenance,
 }
@@ -92,6 +94,7 @@ impl TreeAction {
             TreeAction::SortBySize => "tree.sort_by_size",
             TreeAction::RunFile => "tree.run_file",
             TreeAction::ExportDatabase => "tree.export_database",
+            TreeAction::ServerInfo => "tree.server_info",
             TreeAction::Maintenance => "tree.maintenance",
             TreeAction::Generate(Template::Select) => "tree.generate_select",
             TreeAction::Generate(Template::Insert) => "tree.generate_insert",
@@ -114,7 +117,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             },
             vec![Edit],
             if *connected {
-                vec![Refresh, CollapseAll]
+                vec![Refresh, CollapseAll, ServerInfo]
             } else {
                 vec![]
             },
@@ -213,6 +216,9 @@ impl Workspace {
                 for name in names {
                     self.disconnect(&name, cx);
                 }
+            }
+            (TreeAction::ServerInfo, Node::Connection { name, .. }) => {
+                self.open_server_info(name, window, cx)
             }
             (TreeAction::ExportConnections, Node::Connection { .. }) => {
                 self.export_connections(window, cx)
@@ -472,6 +478,57 @@ impl Workspace {
             skipped = skipped
         );
         window.push_notification(Notification::success(message.to_string()), cx);
+    }
+
+    /// Shows what the server says about itself.
+    pub(crate) fn open_server_info(
+        &mut self,
+        connection: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(session) = self.sessions.get(connection) else {
+            return;
+        };
+        let driver = session.driver.clone();
+        let title = SharedString::from(connection.to_owned());
+        cx.spawn_in(window, async move |this, cx| {
+            let info = backend::run(async move { driver.server_info().await }).await;
+            let _ = this.update_in(cx, |_, window, cx| match info {
+                Ok(info) => {
+                    window.open_dialog(cx, move |dialog, _, cx| {
+                        let mono = cx.theme().mono_font_family.clone();
+                        let muted = cx.theme().muted_foreground;
+                        let lines = info.iter().map(|(name, value)| {
+                            h_flex()
+                                .gap_3()
+                                .child(
+                                    div()
+                                        .w(px(120.))
+                                        .flex_none()
+                                        .text_sm()
+                                        .text_color(muted)
+                                        .child(SharedString::from(name.clone())),
+                                )
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .font_family(mono.clone())
+                                        .text_sm()
+                                        .child(SharedString::from(value.clone())),
+                                )
+                        });
+                        dialog
+                            .title(title.clone())
+                            .w(px(520.))
+                            .child(v_flex().gap_2().children(lines))
+                    });
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// Lists the tables of a database in a window to run maintenance on some of them.

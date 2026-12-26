@@ -8,7 +8,9 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row};
 
 use super::{MySqlDriver, optional_string, string, to_rows};
-use crate::admin::{Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily};
+use crate::admin::{
+    Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, first_row,
+};
 use crate::sql::objects;
 use crate::{
     Admin, CancelHandle, ColumnInfo, DbObject, Dialect, Error, ForeignKey, IndexInfo, IndexKind,
@@ -456,6 +458,18 @@ impl Admin for MySqlDriver {
 
     async fn kill_process(&self, id: u64) -> Result<()> {
         self.text_rows(&format!("KILL {id}")).await.map(drop)
+    }
+
+    async fn server_info(&self) -> Result<Vec<(String, String)>> {
+        let sql = "SELECT VERSION() AS Version, @@version_comment AS Distribution, \
+                   CURRENT_USER() AS `User`, @@hostname AS Host, @@port AS Port, \
+                   @@version_compile_os AS System, @@character_set_server AS `Character set`";
+        let mut info = first_row(&self.text_rows(sql).await?);
+        let up = self.text_rows("SHOW GLOBAL STATUS LIKE 'Uptime'").await?;
+        if let Some(Value::Text(seconds)) = up.rows.first().and_then(|r| r.get(1)) {
+            info.push(("Uptime".into(), seconds.to_string()));
+        }
+        Ok(info)
     }
 
     async fn variables(&self) -> Result<(Rows, Rows)> {

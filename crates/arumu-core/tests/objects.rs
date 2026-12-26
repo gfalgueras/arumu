@@ -88,6 +88,10 @@ async fn objects(driver: &Connection, db: &str, statements: Vec<String>, kinds: 
 
 /// Copies, renames, empties and drops tables of `db`, which must be empty of tables.
 async fn tables(driver: &Connection, db: &str) {
+    // Every engine says which version it is.
+    let info = driver.server_info().await.unwrap();
+    let version = info.iter().find(|(name, _)| name == "Version");
+    assert!(version.is_some_and(|(_, v)| !v.is_empty()), "{info:?}");
     let go = |statements: Vec<String>| run(driver, Some(db), statements);
     let names = || async {
         let mut names: Vec<String> = driver
