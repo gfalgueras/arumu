@@ -5,7 +5,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use crate::{Dialect, Driver, Error, Result, TableQuery, Value};
 
-const EXPORT_PAGE: u64 = 1000;
+/// Rows read from a table at a time when it is written out.
+pub const EXPORT_PAGE: u64 = 1000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExportFormat {

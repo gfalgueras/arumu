@@ -305,3 +305,7 @@ query.wrap: { en: Wrap long lines, es: Ajustar líneas largas, ca: Ajusta les l�
 query.whitespace: { en: Show spaces and tabs, es: Mostrar espacios y tabuladores, ca: Mostra espais i tabuladors, fr: Afficher les espaces et tabulations }
 data.auto_refresh: { en: Reload the rows every…, es: Recargar las filas cada…, ca: Recarrega les files cada…, fr: Recharger les lignes toutes les… }
 data.auto_off: { en: Never, es: Nunca, ca: Mai, fr: Jamais }
+data.export_format: { en: "Or write the rows in another format:", es: "O escribir las filas en otro formato:", ca: "O escriu les files en un altre format:", fr: "Ou écrire les lignes dans un autre format :" }
+data.scope_page: { en: This page, es: Esta página, ca: Aquesta pàgina, fr: Cette page }
+data.scope_marked: { en: Marked rows, es: Filas marcadas, ca: Files marcades, fr: Lignes marquées }
+data.scope_all: { en: All matching rows, es: Todas las filtradas, ca: Totes les filtrades, fr: Toutes les filtrées }

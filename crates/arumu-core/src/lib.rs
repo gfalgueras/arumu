@@ -16,6 +16,7 @@ pub mod tls;
 pub mod transfer;
 pub mod tunnel;
 pub mod types;
+pub mod xlsx;
 
 pub use admin::{
     Admin, CancelHandle, Collation, ColumnInfo, ForeignKey, IndexInfo, IndexKind, Position,

@@ -47,7 +47,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] C7. Foreign key lookup: dropdown of the referenced rows when editing a key column
 - [ ] C8. Date and time picker for date columns
 - [ ] C9. Memo editor for long text and a hex/image viewer for binary cells; load file into a cell, save cell to a file
-- [ ] C10. Export grid rows (selected or all) to more formats: Excel (xlsx), HTML, XML, JSON, Markdown, LaTeX, PHP array, Wiki
+- [x] C10. Export the shown page, the marked rows or all matching rows to any text format or an Excel workbook
 - [ ] C11. Export the result of a query tab (same formats)
 - [ ] C12. Post or cancel edits in a batch
 - [x] C13. Row count is exact (count(*)); the rows can reload every 5, 10, 30 or 60 s

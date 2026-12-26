@@ -22,6 +22,7 @@ use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Escape, Input, InputEvent, InputState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::notification::Notification;
+use gpui_component::select::Select;
 use gpui_component::table::{TableEvent, TableState};
 use gpui_component::{ActiveTheme as _, Disableable as _, WindowExt as _, h_flex, v_flex};
 
@@ -31,8 +32,53 @@ use crate::filters::{Changed, FilterBar};
 use crate::grid::{CellAction, CellEditor, Grid, sorted_by};
 use crate::import_dialog::{Import, ImportDialog};
 use crate::row_form::{NewRow, RowForm};
+use crate::structure_forms::choice;
 use crate::ui::{notify_error, striped_table};
 use crate::{EditSelected, Find, backend, tr};
+
+/// What an export is written as.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Output {
+    Text(RowFormat),
+    /// An Excel workbook.
+    Xlsx,
+}
+
+impl Output {
+    /// Every choice, in the order the list shows them.
+    fn all() -> Vec<Output> {
+        RowFormat::ALL
+            .into_iter()
+            .map(Output::Text)
+            .chain([Output::Xlsx])
+            .collect()
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Output::Text(format) => format.label(),
+            Output::Xlsx => "Excel (xlsx)",
+        }
+    }
+
+    fn extension(self) -> &'static str {
+        match self {
+            Output::Text(format) => format.extension(),
+            Output::Xlsx => "xlsx",
+        }
+    }
+}
+
+/// Which rows an export takes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Scope {
+    /// The rows shown.
+    Page,
+    /// The rows marked.
+    Marked,
+    /// Every row the filter lets through.
+    All,
+}
 
 const PAGE_SIZE: u64 = 500;
 /// The intervals the rows can be reloaded at, in seconds; zero is never.
@@ -1210,7 +1256,31 @@ impl DataView {
 
     fn choose_export(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let view = cx.weak_entity();
-        window.open_dialog(cx, move |dialog, _, _| {
+        let marked = !self.grid.read(cx).delegate().marked.is_empty();
+        let formats = choice(
+            Output::all()
+                .into_iter()
+                .map(|o| SharedString::from(o.label()))
+                .collect(),
+            0,
+            window,
+            cx,
+        );
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let other = |id: &'static str, label: &str, scope: Scope, enabled: bool| {
+                let (view, formats) = (view.clone(), formats.clone());
+                Button::new(id)
+                    .label(tr(label))
+                    .disabled(!enabled)
+                    .on_click(move |_, window, cx| {
+                        let at = formats.read(cx).selected_index(cx).map_or(0, |i| i.row);
+                        let all = Output::all();
+                        let format = all[at.min(all.len() - 1)];
+                        window.close_dialog(cx);
+                        let _ =
+                            view.update(cx, |this, cx| this.export_as(format, scope, window, cx));
+                    })
+            };
             let button = |id: &'static str, label: &str, format: ExportFormat, all: bool| {
                 let view = view.clone();
                 Button::new(id)
@@ -1240,9 +1310,150 @@ impl DataView {
                         "data.export_sql",
                         ExportFormat::Sql,
                         true,
-                    )),
+                    ))
+                    .child(
+                        div()
+                            .pt_2()
+                            .text_sm()
+                            .text_color(cx.theme().muted_foreground)
+                            .child(tr("data.export_format")),
+                    )
+                    .child(Select::new(&formats))
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(other("as-page", "data.scope_page", Scope::Page, true))
+                            .child(other(
+                                "as-marked",
+                                "data.scope_marked",
+                                Scope::Marked,
+                                marked,
+                            ))
+                            .child(other("as-all", "data.scope_all", Scope::All, true)),
+                    ),
             )
         });
+    }
+
+    /// Asks where, then writes rows in one of the text formats: the shown page, the marked rows
+    /// or every row matching the filter.
+    pub(crate) fn export_as(
+        &mut self,
+        format: Output,
+        scope: Scope,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = &self.source else { return };
+        let name = format!("{}.{}", source.table, format.extension());
+        let home = std::env::home_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&home, Some(&name));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.write_as(format, scope, path, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Writes the rows of `scope` in `format` to the file that `path` will name.
+    pub(crate) fn write_as(
+        &mut self,
+        format: Output,
+        scope: Scope,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = &self.source else { return };
+        let driver = source.driver.clone();
+        let (database, table) = (source.database.clone(), source.table.clone());
+        let numeric_of = |names: &[String]| -> Vec<bool> {
+            names
+                .iter()
+                .map(|name| {
+                    source
+                        .columns
+                        .iter()
+                        .find(|c| c.name == *name)
+                        .is_some_and(|c| arumu_core::format::is_numeric(&c.column_type))
+                })
+                .collect()
+        };
+        let data = self.grid.read(cx).delegate().data.clone();
+        let numeric = numeric_of(&data.columns);
+        let marked: Vec<usize> = self
+            .grid
+            .read(cx)
+            .delegate()
+            .marked
+            .iter()
+            .copied()
+            .collect();
+        let (sort, filter) = (self.sort.clone(), self.applied_filter.clone());
+        cx.spawn_in(window, async move |this, cx| {
+            let result = backend::run(async move {
+                let rows: Vec<Vec<Value>> = match scope {
+                    Scope::Page => data.rows.clone(),
+                    Scope::Marked => marked
+                        .iter()
+                        .filter_map(|&r| data.rows.get(r).cloned())
+                        .collect(),
+                    Scope::All => {
+                        let mut query = TableQuery {
+                            database,
+                            table: table.clone(),
+                            limit: transfer::EXPORT_PAGE,
+                            offset: 0,
+                            sort,
+                            filter,
+                        };
+                        let mut all = Vec::new();
+                        loop {
+                            let page = driver.table_data(&query).await?;
+                            let read = page.data.rows.len() as u64;
+                            all.extend(page.data.rows);
+                            query.offset += read;
+                            if read == 0 || query.offset >= page.total {
+                                break;
+                            }
+                        }
+                        all
+                    }
+                };
+                let borrowed: Vec<&[Value]> = rows.iter().map(Vec::as_slice).collect();
+                match format {
+                    Output::Text(format) => {
+                        let text = arumu_core::format::format_rows(
+                            &*driver,
+                            format,
+                            &table,
+                            &data.columns,
+                            &numeric,
+                            &borrowed,
+                        );
+                        std::fs::write(&path, text)?;
+                    }
+                    Output::Xlsx => std::fs::write(
+                        &path,
+                        arumu_core::xlsx::workbook(&data.columns, &numeric, &borrowed)?,
+                    )?,
+                }
+                Ok(rows.len() as u64)
+            })
+            .await;
+            let _ = this.update_in(cx, |_, window, cx| match result {
+                Ok(count) => {
+                    let message = rust_i18n::t!("data.exported", count = count).to_string();
+                    window.push_notification(Notification::success(message), cx);
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// Asks where, then writes the shown page or every row matching the filter.

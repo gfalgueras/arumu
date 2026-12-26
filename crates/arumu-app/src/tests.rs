@@ -1192,6 +1192,77 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     cx.run_until_parked();
     cx.update(|window, cx| window.close_all_dialogs(cx));
 
+    // Rows are written in the other formats: the page, the marked rows and every row.
+    {
+        use crate::data_view::{Output, Scope};
+        use arumu_core::format::RowFormat;
+        execute(
+            cx,
+            &driver,
+            vec!["INSERT INTO notes VALUES (2, 'two')".into()],
+        );
+        cx.update(|window, cx| data.update(cx, |this, cx| this.load(window, cx)));
+        wait(cx, "two rows", |cx| {
+            cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len() == 2)
+        });
+        let out = dir.join("exported");
+        std::fs::create_dir_all(&out).unwrap();
+        let write = |cx: &mut VisualTestContext, format, scope, name: &str| {
+            let path = out.join(name);
+            cx.update(|window, cx| {
+                data.update(cx, |this, cx| {
+                    this.write_as(format, scope, path.clone(), window, cx)
+                })
+            });
+            wait(cx, "the file", |_| path.exists());
+            cx.run_until_parked();
+            std::fs::read_to_string(path).unwrap()
+        };
+        let json = write(cx, Output::Text(RowFormat::Json), Scope::Page, "page.json");
+        assert!(
+            json.contains("\"hi\"") && json.contains("\"two\""),
+            "{json}"
+        );
+        cx.update(|window, cx| {
+            data.update(cx, |this, cx| {
+                this.grid
+                    .update(cx, |grid, _| grid.delegate_mut().marked.insert(1));
+                let _ = (window, cx);
+            })
+        });
+        let md = write(
+            cx,
+            Output::Text(RowFormat::Markdown),
+            Scope::Marked,
+            "marked.md",
+        );
+        assert!(md.contains("two") && !md.contains("hi"), "{md}");
+        let xml = write(cx, Output::Text(RowFormat::Xml), Scope::All, "all.xml");
+        assert!(xml.contains("hi") && xml.contains("two"), "{xml}");
+        // The workbook is a zip, which starts with PK.
+        cx.update(|window, cx| {
+            let path = out.join("all.xlsx");
+            data.update(cx, |this, cx| {
+                this.write_as(Output::Xlsx, Scope::All, path, window, cx)
+            })
+        });
+        wait(cx, "the workbook", |_| out.join("all.xlsx").exists());
+        cx.run_until_parked();
+        let book = std::fs::read(out.join("all.xlsx")).unwrap();
+        assert_eq!(&book[..2], b"PK");
+        cx.update(|_, cx| {
+            data.update(cx, |this, cx| {
+                this.grid
+                    .update(cx, |grid, _| grid.delegate_mut().marked.clear())
+            })
+        });
+        execute(cx, &driver, vec!["DELETE FROM notes WHERE id = 2".into()]);
+        cx.update(|window, cx| data.update(cx, |this, cx| this.load(window, cx)));
+        wait(cx, "one row again", |cx| {
+            cx.read(|cx| data.read(cx).grid.read(cx).delegate().data.rows.len() == 1)
+        });
+    }
+
     // With the rows set to reload by themselves, a row written elsewhere turns up; stopped, not.
     cx.update(|window, cx| data.update(cx, |this, cx| this.set_auto_refresh(5, window, cx)));
     execute(
