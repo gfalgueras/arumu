@@ -405,3 +405,9 @@ accounts.new_password: { en: New password, es: Nueva contraseña, ca: Nova contr
 accounts.set_password: { en: Change password, es: Cambiar contraseña, ca: Canviar contrasenya, fr: Changer le mot de passe }
 accounts.delete: { en: Delete, es: Eliminar, ca: Eliminar, fr: Supprimer }
 accounts.create: { en: Create user, es: Crear usuario, ca: Crear usuari, fr: Créer l'utilisateur }
+schema.partitions: { en: Partitions, es: Particiones, ca: Particions, fr: Partitions }
+schema.partition_method: { en: Method, es: Método, ca: Mètode, fr: Méthode }
+schema.partition_expression: { en: Split by, es: Dividida por, ca: Dividida per, fr: Divisée par }
+schema.partition_bounds: { en: Values, es: Valores, ca: Valors, fr: Valeurs }
+schema.partition_rows: { en: Rows, es: Filas, ca: Files, fr: Lignes }
+schema.partition_size: { en: Size, es: Tamaño, ca: Mida, fr: Taille }

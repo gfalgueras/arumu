@@ -8,6 +8,7 @@ use mysql_async::prelude::Queryable;
 use mysql_async::{Conn, Params, Row};
 
 use super::{MySqlDriver, optional_string, string, to_rows};
+use crate::PartitionInfo;
 use crate::accounts::{Account, AccountChange, checked, held_in_grants};
 use crate::admin::{
     Cancellation, Collation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause,
@@ -359,6 +360,42 @@ impl Admin for MySqlDriver {
 
     fn supports_checks(&self) -> bool {
         true
+    }
+
+    async fn partitions(&self, database: &str, table: &str) -> Result<Vec<PartitionInfo>> {
+        let rows: Vec<Row> = self
+            .conn(None)
+            .await?
+            .exec(
+                "SELECT PARTITION_NAME, SUBPARTITION_NAME, PARTITION_METHOD, \
+                 PARTITION_EXPRESSION, PARTITION_DESCRIPTION, TABLE_ROWS, \
+                 DATA_LENGTH + INDEX_LENGTH FROM information_schema.PARTITIONS \
+                 WHERE TABLE_SCHEMA = ? AND TABLE_NAME = ? AND PARTITION_NAME IS NOT NULL \
+                 ORDER BY PARTITION_ORDINAL_POSITION, SUBPARTITION_ORDINAL_POSITION",
+                (database, table),
+            )
+            .await?;
+        Ok(rows
+            .into_iter()
+            .map(|row| {
+                let mut v = row.unwrap().into_iter();
+                let (name, sub) = (string(&mut v), string(&mut v));
+                let (method, expression, bounds) = (string(&mut v), string(&mut v), string(&mut v));
+                let (count, size) = (string(&mut v), string(&mut v));
+                PartitionInfo {
+                    name: if sub.is_empty() {
+                        name
+                    } else {
+                        format!("{name} / {sub}")
+                    },
+                    method,
+                    expression,
+                    bounds,
+                    rows: count.parse().ok(),
+                    size_bytes: size.parse().ok(),
+                }
+            })
+            .collect())
     }
 
     fn supports_accounts(&self) -> bool {

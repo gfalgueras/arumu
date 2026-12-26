@@ -66,6 +66,20 @@ pub struct IndexInfo {
     pub descending: Vec<bool>,
 }
 
+/// One partition of a table (or one subpartition, named `partition / subpartition`).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PartitionInfo {
+    pub name: String,
+    /// `RANGE`, `LIST`, `HASH`…
+    pub method: String,
+    /// What the table is split by.
+    pub expression: String,
+    /// The values that fall in the partition.
+    pub bounds: String,
+    pub rows: Option<u64>,
+    pub size_bytes: Option<u64>,
+}
+
 /// The statements that made a table, its indexes and its triggers, for engines that rebuild a
 /// table to change it.
 #[derive(Debug, Clone, Default)]
@@ -388,6 +402,10 @@ pub trait Admin: Dialect + Send + Sync {
     async fn checks(&self, database: &str, table: &str) -> Result<Vec<CheckConstraint>>;
     /// Whether checks can be added and dropped.
     fn supports_checks(&self) -> bool;
+    /// The partitions of the table, none if it is not partitioned or the engine has none.
+    async fn partitions(&self, _database: &str, _table: &str) -> Result<Vec<PartitionInfo>> {
+        Ok(Vec::new())
+    }
     /// Whether the server has accounts to manage.
     fn supports_accounts(&self) -> bool {
         false

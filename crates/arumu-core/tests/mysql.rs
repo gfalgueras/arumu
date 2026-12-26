@@ -527,3 +527,33 @@ async fn accounts_and_privileges() {
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn partitions_are_listed() {
+    let Some(driver) = driver().await else {
+        eprintln!("skipped: ARUMU_TEST_MYSQL is not set");
+        return;
+    };
+    let db = "arumu_part_db";
+    for sql in [
+        "DROP DATABASE IF EXISTS arumu_part_db",
+        "CREATE DATABASE arumu_part_db",
+        "CREATE TABLE arumu_part_db.sales (id INT NOT NULL, year INT NOT NULL) \
+         PARTITION BY RANGE (year) (PARTITION old VALUES LESS THAN (2000), \
+         PARTITION recent VALUES LESS THAN (2020), PARTITION rest VALUES LESS THAN MAXVALUE)",
+        "CREATE TABLE arumu_part_db.plain (id INT)",
+    ] {
+        one(&driver, None, sql).await.unwrap();
+    }
+    let parts = driver.partitions(db, "sales").await.unwrap();
+    let names: Vec<&str> = parts.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["old", "recent", "rest"]);
+    assert_eq!(parts[0].method, "RANGE");
+    assert!(parts[0].expression.contains("year"), "{:?}", parts[0]);
+    assert_eq!(parts[0].bounds, "2000");
+    assert_eq!(parts[0].rows, Some(0));
+    assert!(driver.partitions(db, "plain").await.unwrap().is_empty());
+    one(&driver, None, "DROP DATABASE arumu_part_db")
+        .await
+        .unwrap();
+}

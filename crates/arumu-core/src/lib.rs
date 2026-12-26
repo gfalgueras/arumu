@@ -25,7 +25,7 @@ pub mod xlsx;
 pub use accounts::{Account, AccountChange};
 pub use admin::{
     Admin, CancelHandle, CheckConstraint, Collation, ColumnInfo, Definition, ForeignKey, IndexInfo,
-    IndexKind, Position, SchemaChange, TableOptions, TableState, TypeFamily,
+    IndexKind, PartitionInfo, Position, SchemaChange, TableOptions, TableState, TypeFamily,
 };
 pub use driver::{Connection, Dialect, Driver, connect};
 pub use error::{Error, Result};

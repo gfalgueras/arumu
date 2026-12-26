@@ -13,6 +13,7 @@ use tokio_postgres::types::private::BytesMut;
 use tokio_postgres::types::{Format, IsNull, ToSql, Type, to_sql_checked};
 use tokio_postgres::{Client, Config, NoTls, SimpleQueryMessage};
 
+use crate::PartitionInfo;
 use crate::accounts::{Account, AccountChange, checked};
 use crate::admin::{
     Cancellation, FOREIGN_KEY_RULES, TableOptions, TypeFamily, add_check_clause, first_row,
@@ -648,6 +649,34 @@ impl Admin for PostgresDriver {
 
     fn supports_checks(&self) -> bool {
         true
+    }
+
+    async fn partitions(&self, database: &str, table: &str) -> Result<Vec<PartitionInfo>> {
+        let sql = format!(
+            "SELECT c.relname, pg_get_expr(c.relpartbound, c.oid), \
+             CASE p.partstrat WHEN 'r' THEN 'RANGE' WHEN 'l' THEN 'LIST' ELSE 'HASH' END, \
+             substring(pg_get_partkeydef(p.partrelid) from '\\((.*)\\)'), \
+             c.reltuples::bigint, pg_total_relation_size(c.oid) \
+             FROM pg_inherits i JOIN pg_class c ON c.oid = i.inhrelid \
+             JOIN pg_partitioned_table p ON p.partrelid = i.inhparent \
+             WHERE i.inhparent = {} ORDER BY c.relname",
+            self.regclass(table)
+        );
+        let number = |value: Option<&Value>| text(value).parse::<u64>().ok();
+        Ok(self
+            .catalog(database, &sql)
+            .await?
+            .iter()
+            .map(|row| PartitionInfo {
+                name: text(row.first()),
+                bounds: text(row.get(1)),
+                method: text(row.get(2)),
+                expression: text(row.get(3)),
+                // The planner's estimate, which is negative before the first analyze.
+                rows: number(row.get(4)),
+                size_bytes: number(row.get(5)),
+            })
+            .collect())
     }
 
     fn supports_accounts(&self) -> bool {

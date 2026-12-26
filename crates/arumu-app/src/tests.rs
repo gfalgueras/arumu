@@ -964,6 +964,39 @@ fn manage_data_structure_and_server(cx: &mut TestAppContext) {
         })
     });
 
+    // The partitions of a table show, and a table without any has none.
+    let driver = driver_of(cx, &workspace, &name);
+    execute(
+        cx,
+        &driver,
+        vec![format!(
+            "CREATE TABLE `{db}`.parted (id INT, year INT) PARTITION BY RANGE (year) \
+             (PARTITION a VALUES LESS THAN (10), PARTITION b VALUES LESS THAN MAXVALUE)"
+        )],
+    );
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_table(name.clone(), db.clone(), "parted".into(), window, cx)
+        })
+    });
+    wait(cx, "the partitions", |cx| {
+        cx.read(|cx| {
+            let s = structure.read(cx);
+            !s.loading && s.structure.partitions.len() == 2
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_table(name.clone(), db.clone(), "people".into(), window, cx)
+        })
+    });
+    wait(cx, "the table without partitions", |cx| {
+        cx.read(|cx| {
+            let s = structure.read(cx);
+            !s.loading && s.structure.partitions.is_empty() && s.structure.columns.len() == 3
+        })
+    });
+
     // The options of the table show, and a change to them is prepared, shown and applied.
     let options = cx.read(|cx| structure.read(cx).structure.options.clone());
     let old = options.expect("MariaDB has options on a table");

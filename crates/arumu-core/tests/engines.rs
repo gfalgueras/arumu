@@ -440,6 +440,7 @@ async fn postgres() {
     assert!(!settings.rows.is_empty() && !status.rows.is_empty());
     cancels(driver.clone(), db, "SELECT pg_sleep(30)").await;
     roles(&driver, db).await;
+    partitions(&driver, db).await;
 
     driver.close().await;
     run(
@@ -802,4 +803,23 @@ async fn roles(driver: &Connection, db: &str) {
     .await;
     make(AccountChange::Drop(account.clone())).await;
     assert!(!driver.accounts().await.unwrap().contains(&account));
+}
+
+async fn partitions(driver: &Connection, db: &str) {
+    for sql in [
+        "CREATE TABLE sales (id INT, year INT) PARTITION BY RANGE (year)",
+        "CREATE TABLE sales_old PARTITION OF sales FOR VALUES FROM (MINVALUE) TO (2000)",
+        "CREATE TABLE sales_new PARTITION OF sales FOR VALUES FROM (2000) TO (MAXVALUE)",
+    ] {
+        run(driver, db, sql).await.unwrap();
+    }
+    let parts = driver.partitions(db, "sales").await.unwrap();
+    let names: Vec<&str> = parts.iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, ["sales_new", "sales_old"]);
+    assert_eq!(parts[0].method, "RANGE");
+    assert_eq!(parts[0].expression, "year");
+    assert!(parts[1].bounds.contains("2000"), "{:?}", parts[1]);
+    assert!(parts[0].size_bytes.is_some());
+    run(driver, db, "DROP TABLE sales").await.unwrap();
+    assert!(driver.partitions(db, "child").await.unwrap().is_empty());
 }

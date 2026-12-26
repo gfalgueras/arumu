@@ -847,6 +847,60 @@ impl StructureView {
         rows
     }
 
+    fn render_partitions(&self, cx: &mut Context<Self>) -> Vec<Div> {
+        let mut rows = vec![Self::head(
+            vec![
+                cell(180., tr("schema.name")),
+                cell(90., tr("schema.partition_method")),
+                cell(160., tr("schema.partition_expression")),
+                rest(tr("schema.partition_bounds")),
+                cell(90., tr("schema.partition_rows")),
+                cell(90., tr("schema.partition_size")),
+            ],
+            cx,
+        )];
+        let (mono, link) = (cx.theme().mono_font_family.clone(), cx.theme().link);
+        for part in &self.structure.partitions {
+            rows.push(Self::line(
+                vec![
+                    cell(
+                        180.,
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(SharedString::from(part.name.clone())),
+                    ),
+                    cell(90., SharedString::from(part.method.clone())),
+                    cell(
+                        160.,
+                        div()
+                            .font_family(mono.clone())
+                            .child(SharedString::from(part.expression.clone())),
+                    ),
+                    rest(
+                        div()
+                            .font_family(mono.clone())
+                            .text_color(link)
+                            .child(SharedString::from(part.bounds.clone())),
+                    ),
+                    cell(
+                        90.,
+                        SharedString::from(part.rows.map(|n| n.to_string()).unwrap_or_default()),
+                    ),
+                    cell(
+                        90.,
+                        SharedString::from(
+                            part.size_bytes
+                                .map(crate::sidebar::readable_size)
+                                .unwrap_or_default(),
+                        ),
+                    ),
+                ],
+                cx,
+            ));
+        }
+        rows
+    }
+
     fn render_empty(&self, key: &str, cx: &Context<Self>) -> Div {
         div()
             .p_4()
@@ -990,6 +1044,9 @@ impl StructureView {
         {
             tabs.push(("schema.checks", self.structure.checks.len()));
         }
+        if !self.structure.partitions.is_empty() {
+            tabs.push(("schema.partitions", self.structure.partitions.len()));
+        }
         tabs.push(("schema.maintenance", 0));
         // Where the engine has options to set, they have a tab of their own.
         if self.structure.options.is_some() {
@@ -1041,6 +1098,7 @@ impl StructureView {
             "schema.indexes" => self.render_indexes(cx),
             "schema.foreign_keys" => self.render_foreign_keys(cx),
             "schema.checks" => self.render_checks(cx),
+            "schema.partitions" => self.render_partitions(cx),
             "schema.maintenance" => self.render_maintenance(cx),
             _ => self.render_options(cx),
         };

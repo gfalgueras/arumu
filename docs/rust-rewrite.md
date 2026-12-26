@@ -69,7 +69,7 @@ The tests have also passed against MySQL 8.4 (`caching_sha2_password`, no TLS); 
 - Filter conditions are written into the search box as a `WHERE` text, where they can be adjusted.
 - Editing in a cell saves a value; `NULL`, SQL expressions and multi-line text are in the right-click menu (Edit…).
 - Structure is edited in dialogs, not in the cell: double-click a column (or its pencil) to open one. The type is picked from the engine's list (`Admin::column_types`), with its length and UNSIGNED (`supports_unsigned`, MySQL only) apart.
-- Indexes carry a method, a prefix length (MySQL) and the order of each column; partitions are not listed.
+- Indexes carry a method, a prefix length (MySQL) and the order of each column; partitions are listed read only.
 - The statement log is always newest first, and marks `UPDATE`, `DELETE` and `INSERT` without colouring whole lines.
 - Statements are written to `queries.log` in `~/.arumu` only if the setting asks for it.
 - There is no welcome screen.

@@ -5,7 +5,7 @@
 use arumu_core::sql::Syntax;
 use arumu_core::{
     CancelHandle, CheckConstraint, ColumnInfo, Connection, Definition, ForeignKey, IndexInfo,
-    IndexKind, Position, Result, SchemaChange, TableOptions, TableState,
+    IndexKind, PartitionInfo, Position, Result, SchemaChange, TableOptions, TableState,
 };
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, ParentElement as _, SharedString, Subscription,
@@ -37,6 +37,8 @@ pub(crate) struct Structure {
     pub(crate) indexes: Vec<IndexInfo>,
     pub(crate) foreign_keys: Vec<ForeignKey>,
     pub(crate) checks: Vec<CheckConstraint>,
+    /// Read only: they are changed with the SQL editor.
+    pub(crate) partitions: Vec<PartitionInfo>,
     /// What the engine lets be set on the table as a whole, if anything.
     pub(crate) options: Option<TableOptions>,
     create: String,
@@ -80,6 +82,7 @@ async fn read(driver: &Connection, database: &str, table: &str) -> Result<Struct
         indexes: driver.indexes(database, table).await?,
         foreign_keys: driver.foreign_keys(database, table).await?,
         checks: driver.checks(database, table).await?,
+        partitions: driver.partitions(database, table).await?,
         options: driver.table_options(database, table).await?,
         create: driver.create_statement(database, table).await?,
         definition: driver.definition(database, table).await?,
