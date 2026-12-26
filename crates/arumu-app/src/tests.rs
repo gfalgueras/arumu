@@ -36,6 +36,19 @@ fn wait(cx: &mut VisualTestContext, what: &str, done: impl Fn(&mut VisualTestCon
     }
 }
 
+/// Removes a test's folder. The application saves its session a moment after a change, so a
+/// file can appear while the folder is being emptied; try again until it stays empty.
+fn remove_dir(dir: &std::path::Path) {
+    for _ in 0..50 {
+        match std::fs::remove_dir_all(dir) {
+            Ok(()) => return,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => std::thread::sleep(Duration::from_millis(50)),
+        }
+    }
+    std::fs::remove_dir_all(dir).unwrap();
+}
+
 /// A window connected to the test server, with `database` holding `people`.
 struct App<'a> {
     cx: &'a mut VisualTestContext,
@@ -137,7 +150,7 @@ impl App<'_> {
         execute(cx, &driver, vec![format!("DROP DATABASE {db}")]);
         cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect(&name, cx)));
         cx.run_until_parked();
-        std::fs::remove_dir_all(dir).unwrap();
+        remove_dir(&dir);
     }
 }
 
@@ -843,7 +856,7 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
 
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));
     cx.run_until_parked();
-    std::fs::remove_dir_all(dir).unwrap();
+    remove_dir(&dir);
 }
 
 /// Two rows, counting how many get painted, padding rows included.
