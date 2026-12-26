@@ -1018,6 +1018,37 @@ fn copy_rename_empty_and_drop_tables_from_the_tree(cx: &mut TestAppContext) {
     });
     accept(cx);
     wait(cx, "the table to go", |cx| tables(cx) == ["people"]);
+
+    // A new table opens in its structure, with the key to build on.
+    let database = Node::Database {
+        connection: name.clone(),
+        name: db.clone(),
+        expanded: true,
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.tree_action(&database, TreeAction::CreateTable, window, cx)
+        })
+    });
+    wait(cx, "the form", |cx| {
+        cx.read(|cx| workspace.read(cx).table_name.is_some())
+    });
+    let form = cx.read(|cx| workspace.read(cx).table_name.clone().unwrap());
+    cx.update(|window, cx| {
+        form.update(cx, |form, cx| {
+            form.set_name("fresh", window, cx);
+            form.submit(cx);
+        })
+    });
+    wait(cx, "the new table", |cx| tables(cx) == ["fresh", "people"]);
+    let structure = cx.read(|cx| workspace.read(cx).structure.clone());
+    wait(cx, "its structure", |cx| {
+        cx.read(|cx| {
+            workspace.read(cx).view == View::Structure
+                && !structure.read(cx).loading
+                && structure.read(cx).structure.columns.len() == 1
+        })
+    });
     app.finish();
 }
 

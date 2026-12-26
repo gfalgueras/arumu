@@ -239,6 +239,10 @@ pub trait Admin: Dialect + Send + Sync {
     fn drop_database_sql(&self, name: &str) -> Result<String> {
         objects::drop_database(self, name)
     }
+    /// A new table with a counting `id` key, to add columns to.
+    fn create_table_sql(&self, database: &str, table: &str) -> Result<String> {
+        objects::create_table(self, database, table)
+    }
     fn drop_table_sql(&self, database: &str, table: &str) -> Result<String> {
         objects::drop_table(self, database, table)
     }

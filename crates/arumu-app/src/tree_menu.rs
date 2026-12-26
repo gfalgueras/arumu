@@ -12,6 +12,9 @@ use crate::ui::{confirm, notify_error};
 use crate::workspace::{View, Workspace};
 use crate::{backend, tr};
 
+/// What is done after a script has run.
+pub(crate) type Then = Box<dyn FnOnce(&mut Workspace, &mut Window, &mut Context<Workspace>)>;
+
 /// What an entry of the menu does to the line it was opened on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum TreeAction {
@@ -25,6 +28,7 @@ pub(crate) enum TreeAction {
     CopyCreate,
     CreateDatabase,
     DropDatabase,
+    CreateTable,
     RenameTable,
     DuplicateTable,
     TruncateTable,
@@ -44,6 +48,7 @@ impl TreeAction {
             TreeAction::CopyCreate => "tree.copy_create",
             TreeAction::CreateDatabase => "tree.create_database",
             TreeAction::DropDatabase => "tree.drop_database",
+            TreeAction::CreateTable => "tree.create_table",
             TreeAction::RenameTable => "tree.rename_table",
             TreeAction::DuplicateTable => "tree.duplicate_table",
             TreeAction::TruncateTable => "tree.truncate_table",
@@ -68,6 +73,7 @@ pub(crate) fn actions(node: &Node, manage: bool) -> Vec<Vec<TreeAction>> {
             },
         ],
         Node::Database { .. } => vec![
+            vec![CreateTable],
             vec![Refresh],
             vec![CopyName],
             if manage { vec![DropDatabase] } else { vec![] },
@@ -187,6 +193,12 @@ impl Workspace {
                     ..
                 },
             ) => self.empty_or_drop(connection, database, name, action, window, cx),
+            (
+                TreeAction::CreateTable,
+                Node::Database {
+                    connection, name, ..
+                },
+            ) => self.name_table(connection, name, "", action, window, cx),
             (TreeAction::CopyName, Node::Database { name, .. }) => {
                 self.copy(name.clone(), window, cx)
             }
@@ -315,10 +327,10 @@ impl Workspace {
         };
         let (driver, connection) = (session.driver.clone(), connection.to_owned());
         let (database, table) = (database.to_owned(), table.to_owned());
-        let mode = if action == TreeAction::RenameTable {
-            TableName::Rename
-        } else {
-            TableName::Duplicate
+        let mode = match action {
+            TreeAction::CreateTable => TableName::Create,
+            TreeAction::RenameTable => TableName::Rename,
+            _ => TableName::Duplicate,
         };
         // The form of the last time is no longer the one to fill in.
         self.table_name = None;
@@ -326,12 +338,15 @@ impl Workspace {
         let (read_database, read_table) = (database.clone(), table.clone());
         cx.spawn_in(window, async move |this, cx| {
             // The definition is only needed to copy a table, and a failure shows up then.
-            let create_sql =
+            let create_sql = if mode == TableName::Duplicate {
                 backend::run(
                     async move { reading.create_statement(&read_database, &read_table).await },
                 )
                 .await
-                .unwrap_or_default();
+                .unwrap_or_default()
+            } else {
+                String::new()
+            };
             let _ = this.update_in(cx, |this, window, cx| {
                 let (database_name, table_name) = (database.clone(), table.clone());
                 let form = cx.new(|cx| {
@@ -347,17 +362,55 @@ impl Workspace {
                                 this.forget_table(&connection, &database_name, &table_name, cx);
                             }
                             let database = Some(database_name.clone());
-                            this.run_script(&connection, database, statements.clone(), window, cx);
+                            // A new table is opened in its structure, to add the columns.
+                            let then: Option<Then> = (mode == TableName::Create).then(|| {
+                                let (connection, database, table) =
+                                    (connection.clone(), database_name.clone(), run.1.clone());
+                                Box::new(
+                                    move |this: &mut Workspace,
+                                          window: &mut Window,
+                                          cx: &mut Context<Workspace>| {
+                                        let open = this
+                                            .sessions
+                                            .get(&connection)
+                                            .is_some_and(|s| s.expanded.contains(&database));
+                                        if !open {
+                                            this.toggle_database(
+                                                connection.clone(),
+                                                database.clone(),
+                                                window,
+                                                cx,
+                                            );
+                                        }
+                                        this.open_table(
+                                            connection.clone(),
+                                            database,
+                                            table.into(),
+                                            window,
+                                            cx,
+                                        );
+                                        this.activate(View::Structure, window, cx);
+                                    },
+                                ) as Then
+                            });
+                            this.run_script_then(
+                                &connection,
+                                database,
+                                statements.clone(),
+                                then,
+                                window,
+                                cx,
+                            );
                         }
                         Err(error) => notify_error(window, cx, error.to_string()),
                     },
                 )
                 .detach();
                 this.table_name = Some(form.clone());
-                let title = tr(if mode == TableName::Rename {
-                    "tree.rename_table"
-                } else {
-                    "tree.duplicate_table"
+                let title = tr(match mode {
+                    TableName::Create => "tree.create_table",
+                    TableName::Rename => "tree.rename_table",
+                    TableName::Duplicate => "tree.duplicate_table",
                 });
                 window.open_dialog(cx, move |dialog, _, _| {
                     dialog.title(title.clone()).w(px(480.)).child(form.clone())
@@ -479,6 +532,19 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.run_script_then(connection, database, statements, None, window, cx)
+    }
+
+    /// As [`Workspace::run_script`], and `then` runs once every statement has worked.
+    pub(crate) fn run_script_then(
+        &mut self,
+        connection: &str,
+        database: Option<String>,
+        statements: Vec<String>,
+        then: Option<Then>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.sessions.get(connection) else {
             return;
         };
@@ -496,7 +562,12 @@ impl Workspace {
             .await;
             let _ = this.update_in(cx, |this, window, cx| {
                 match result {
-                    Ok(()) => window.push_notification(Notification::success(tr("tree.done")), cx),
+                    Ok(()) => {
+                        window.push_notification(Notification::success(tr("tree.done")), cx);
+                        if let Some(then) = then {
+                            then(this, window, cx);
+                        }
+                    }
                     Err(error) => notify_error(window, cx, error),
                 }
                 this.refresh_tree(window, cx);

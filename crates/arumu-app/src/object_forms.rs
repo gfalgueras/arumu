@@ -12,8 +12,8 @@ use gpui_component::v_flex;
 
 use crate::structure_forms::{Choice, choice, field, input, save_button, selected};
 
-/// The statements a form wants run, or why it cannot say them.
-pub struct Run(pub Result<Vec<String>>);
+/// The statements a form wants run, or why it cannot say them, and the name it was given.
+pub struct Run(pub Result<Vec<String>>, pub String);
 
 /// A new database: its name and, where the engine has them, a collation.
 pub struct DatabaseForm {
@@ -57,7 +57,7 @@ impl DatabaseForm {
             picked.map(|c| c.charset.as_str()),
             picked.map(|c| c.name.as_str()),
         );
-        cx.emit(Run(built.map(|sql| vec![sql])));
+        cx.emit(Run(built.map(|sql| vec![sql]), name));
     }
 
     #[cfg(test)]
@@ -82,6 +82,7 @@ impl Render for DatabaseForm {
 /// What a table's name form is for.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum TableName {
+    Create,
     Rename,
     Duplicate,
 }
@@ -111,6 +112,7 @@ impl TableNameForm {
         cx: &mut Context<Self>,
     ) -> Self {
         let suggestion = match mode {
+            TableName::Create => String::new(),
             TableName::Rename => table.clone(),
             TableName::Duplicate => format!("{table}_copy"),
         };
@@ -128,6 +130,10 @@ impl TableNameForm {
     pub(crate) fn submit(&mut self, cx: &mut Context<Self>) {
         let name = self.name.read(cx).value().trim().to_owned();
         let built = match self.mode {
+            TableName::Create => self
+                .driver
+                .create_table_sql(&self.database, &name)
+                .map(|sql| vec![sql]),
             TableName::Rename => self
                 .driver
                 .rename_table_sql(&self.database, &self.table, &name)
@@ -140,7 +146,7 @@ impl TableNameForm {
                 &self.create_sql,
             ),
         };
-        cx.emit(Run(built));
+        cx.emit(Run(built, name));
     }
 
     #[cfg(test)]

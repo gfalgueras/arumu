@@ -15,7 +15,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] A7. Truncate table (HeidiSQL: "Empty table")
 - [x] A8. Rename table
 - [x] A9. Duplicate table (structure only, or with data)
-- [ ] A10. Create new table
+- [x] A10. Create new table
 - [ ] A11. Views in the tree: list, open data, show CREATE, drop
 - [ ] A12. Stored procedures and functions in the tree: list, show CREATE, drop
 - [ ] A13. Triggers in the tree: list, show CREATE, drop

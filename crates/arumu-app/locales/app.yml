@@ -186,3 +186,4 @@ tree.truncate_table: { en: Empty table, es: Vaciar tabla, ca: Buidar la taula, f
 tree.drop_table: { en: Drop table, es: Eliminar tabla, ca: Eliminar la taula, fr: Supprimer la table }
 tree.truncate: { en: Empty, es: Vaciar, ca: Buidar, fr: Vider }
 tree.copy_data: { en: Copy the rows too, es: Copiar también las filas, ca: Copiar també les files, fr: Copier aussi les lignes }
+tree.create_table: { en: New table…, es: Nueva tabla…, ca: Nova taula…, fr: Nouvelle table… }

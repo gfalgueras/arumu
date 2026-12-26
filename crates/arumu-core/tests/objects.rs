@@ -94,6 +94,18 @@ async fn tables(driver: &Connection, db: &str) {
     .await
     .unwrap();
 
+    // A new table starts with a key that counts up by itself.
+    go(vec![driver.create_table_sql(db, "fresh").unwrap()])
+        .await
+        .unwrap();
+    let columns = driver.columns(db, "fresh").await.unwrap();
+    assert_eq!(columns.len(), 1, "{columns:?}");
+    assert!(columns[0].name == "id" && columns[0].primary_key);
+    go(vec![driver.drop_table_sql(db, "fresh").unwrap()])
+        .await
+        .unwrap();
+    assert!(driver.create_table_sql(db, "  ").is_err());
+
     // A copy of the structure alone, and one with the rows.
     let create = driver.create_statement(db, "pets").await.unwrap();
     let sql = driver
