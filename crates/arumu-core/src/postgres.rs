@@ -158,7 +158,8 @@ impl PostgresDriver {
 
     async fn open(&self, database: &str) -> Result<Client> {
         let c = &self.config;
-        let (client, connection) = Config::new()
+        let mut config = Config::new();
+        config
             .host(&c.host)
             .port(c.port)
             .user(&c.user)
@@ -170,11 +171,22 @@ impl PostgresDriver {
                 seconds => seconds,
             }))
             .keepalives(true)
-            .keepalives_idle(Duration::from_secs(60))
-            .connect(NoTls)
-            .await?;
-        // Ends when the client is dropped.
-        tokio::spawn(connection);
+            .keepalives_idle(Duration::from_secs(60));
+        // Not "prefer": a connection asked to be encrypted fails rather than going without.
+        let client = match crate::tls::connector(c)? {
+            Some(tls) => {
+                config.ssl_mode(tokio_postgres::config::SslMode::Require);
+                let (client, connection) = config.connect(tls).await?;
+                // Ends when the client is dropped.
+                tokio::spawn(connection);
+                client
+            }
+            None => {
+                let (client, connection) = config.connect(NoTls).await?;
+                tokio::spawn(connection);
+                client
+            }
+        };
         for statement in crate::timeout::startup_statements(&c.startup, Syntax::Postgres) {
             client.simple_query(&statement).await?;
         }

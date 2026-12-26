@@ -31,6 +31,23 @@ pub struct MySqlDriver {
     pools: Mutex<HashMap<Option<String>, Pool>>,
 }
 
+/// The encryption asked for: none, or with or without checking the server.
+fn ssl_options(config: &ConnectionConfig) -> Option<mysql_async::SslOpts> {
+    let options = mysql_async::SslOpts::default();
+    match config.ssl {
+        crate::SslMode::Off => None,
+        crate::SslMode::Encrypted => Some(
+            options
+                .with_danger_accept_invalid_certs(true)
+                .with_danger_skip_domain_validation(true),
+        ),
+        crate::SslMode::Verified => Some(match config.ssl_ca.trim() {
+            "" => options,
+            ca => options.with_root_certs(vec![std::path::PathBuf::from(ca).into()]),
+        }),
+    }
+}
+
 impl MySqlDriver {
     /// Fails if the server cannot be reached or rejects the login.
     pub async fn connect(config: ConnectionConfig) -> Result<Self> {
@@ -73,6 +90,8 @@ impl MySqlDriver {
             .db_name(database)
             // The host name the user typed must not be swapped for a Unix socket.
             .prefer_socket(c.host.starts_with('/'))
+            .ssl_opts(ssl_options(c))
+            .compression(c.compress.then(mysql_async::Compression::default))
             .init(crate::timeout::startup_statements(
                 &c.startup,
                 Syntax::MySql,

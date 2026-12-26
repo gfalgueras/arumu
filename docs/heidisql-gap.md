@@ -90,11 +90,11 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 
 ## F. Connection
 
-- [ ] F1. SSL/TLS options (MySQL, PostgreSQL)
+- [x] F1. SSL/TLS (MySQL, PostgreSQL): none, encrypted, or verified against the system roots and an optional certificate file (client certificates are not offered)
 - [ ] F2. SSH tunnel
 - [x] F3. Unix socket (MySQL, PostgreSQL): a host that is a path (named pipes are Windows only)
 - [x] F4. Connection timeout, query timeout and TCP keep-alive (PostgreSQL)
-- [ ] F5. Compression and extra connection options (MySQL)
+- [x] F5. Compression (MySQL); other options come as asked
 - [x] F6. Startup script run on each connection that opens
 - [x] F7. Per-connection colour and comment; "Connect on startup"
 - [x] F8. Auto reconnect on a lost connection (PostgreSQL reopens a closed client; MySQL opens one connection per statement)

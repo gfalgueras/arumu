@@ -291,3 +291,9 @@ conn.invalid_seconds: { en: "The timeouts are a number of seconds, or empty.", e
 conn.connect_timeout: { en: Connection timeout (s), es: Tiempo límite de conexión (s), ca: Temps límit de connexió (s), fr: Délai de connexion (s) }
 conn.query_timeout: { en: "Query timeout (s, empty for none)", es: "Tiempo límite de consulta (s, vacío = sin límite)", ca: "Temps límit de consulta (s, buit = sense límit)", fr: "Délai de requête (s, vide = sans limite)" }
 conn.startup: { en: Startup script (runs when a connection opens), es: Script de inicio (se ejecuta al abrir una conexión), ca: Script d’inici (s’executa en obrir una connexió), fr: Script de démarrage (exécuté à l’ouverture d’une connexion) }
+conn.ssl: { en: Encryption (SSL/TLS), es: Cifrado (SSL/TLS), ca: Xifratge (SSL/TLS), fr: Chiffrement (SSL/TLS) }
+conn.ssl_off: { en: None, es: Ninguno, ca: Cap, fr: Aucun }
+conn.ssl_encrypted: { en: Encrypted, es: Cifrado, ca: Xifrat, fr: Chiffré }
+conn.ssl_verified: { en: Encrypted and verified, es: Cifrado y verificado, ca: Xifrat i verificat, fr: Chiffré et vérifié }
+conn.ssl_ca: { en: "Certificate file to trust (PEM, optional)", es: "Archivo de certificado de confianza (PEM, opcional)", ca: "Fitxer de certificat de confiança (PEM, opcional)", fr: "Fichier de certificat de confiance (PEM, facultatif)" }
+conn.compress: { en: Compress the traffic, es: Comprimir el tráfico, ca: Comprimeix el trànsit, fr: Compresser le trafic }

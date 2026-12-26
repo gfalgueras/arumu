@@ -812,3 +812,83 @@ async fn mysql_through_a_socket() {
 async fn postgres_through_a_socket() {
     through_a_socket("postgres", "ARUMU_TEST_PG_SOCKET").await;
 }
+
+/// An encrypted connection, as far as the server can tell, and the checks it makes.
+async fn encrypted(engine: &str, variable: &str) {
+    let (Some(config), Ok(ca)) = (config_of(variable), std::env::var("ARUMU_TEST_TLS_CA")) else {
+        eprintln!("skipped: {variable} or ARUMU_TEST_TLS_CA is not set");
+        return;
+    };
+    let ask = if engine == "mysql" {
+        "SELECT IF(VARIABLE_VALUE = '', 'no', 'yes') FROM information_schema.SESSION_STATUS \
+         WHERE VARIABLE_NAME = 'SSL_CIPHER'"
+    } else {
+        "SELECT CASE WHEN ssl THEN 'yes' ELSE 'no' END FROM pg_stat_ssl WHERE pid = pg_backend_pid()"
+    };
+    let with = |ssl, ca: &str| ConnectionConfig {
+        ssl,
+        ssl_ca: ca.into(),
+        ..config.clone()
+    };
+
+    // Not asked for: PostgreSQL may still go over TLS if the server offers it, MySQL does not.
+    let plain = connect(engine, with(SslMode::Off, "")).await.unwrap();
+    if engine == "mysql" {
+        assert_eq!(first_cell(&plain, ask).await.unwrap(), "no");
+    }
+    // Encrypted, whoever the server is.
+    let driver = connect(engine, with(SslMode::Encrypted, "")).await.unwrap();
+    assert_eq!(first_cell(&driver, ask).await.unwrap(), "yes");
+    // Verified against the certificate of the test server.
+    let driver = connect(engine, with(SslMode::Verified, &ca)).await.unwrap();
+    assert_eq!(first_cell(&driver, ask).await.unwrap(), "yes");
+    // A self-signed certificate nobody trusts does not pass, and neither does a missing file.
+    assert!(connect(engine, with(SslMode::Verified, "")).await.is_err());
+    assert!(
+        connect(engine, with(SslMode::Verified, "/nonexistent.pem"))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_encrypted() {
+    encrypted("mysql", "ARUMU_TEST_MYSQL").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_encrypted() {
+    encrypted("postgres", "ARUMU_TEST_PG").await;
+}
+
+/// Compression changes nothing for the person using the connection.
+#[tokio::test(flavor = "multi_thread")]
+async fn mysql_compressed() {
+    let Some(config) = config_of("ARUMU_TEST_MYSQL") else {
+        eprintln!("skipped: ARUMU_TEST_MYSQL is not set");
+        return;
+    };
+    let driver = connect(
+        "mysql",
+        ConnectionConfig {
+            compress: true,
+            ..config
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        first_cell(&driver, "SELECT REPEAT('ab', 5000) = REPEAT('ab', 5000)")
+            .await
+            .unwrap(),
+        "1"
+    );
+    let on = "SELECT VARIABLE_VALUE FROM information_schema.SESSION_STATUS \
+              WHERE VARIABLE_NAME = 'COMPRESSION'";
+    assert_eq!(first_cell(&driver, on).await.unwrap(), "ON");
+    // Asked for nothing, the connection is not compressed.
+    let plain = connect("mysql", config_of("ARUMU_TEST_MYSQL").unwrap())
+        .await
+        .unwrap();
+    assert_eq!(first_cell(&plain, on).await.unwrap(), "OFF");
+}

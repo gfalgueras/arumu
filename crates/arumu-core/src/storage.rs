@@ -223,6 +223,14 @@ pub struct SavedConfig {
     /// Seconds a statement may take.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub query_timeout: Option<u64>,
+    /// `off`, `encrypted` or `verified`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssl: Option<String>,
+    /// A file of certificates to trust.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub ssl_ca: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub compress: Option<bool>,
     /// Statements run when a connection opens.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub startup_script: Option<String>,
@@ -321,6 +329,9 @@ impl SavedConnection {
             connect_timeout: self.config.connect_timeout.unwrap_or(0),
             query_timeout: self.config.query_timeout.unwrap_or(0),
             startup: self.config.startup_script.clone().unwrap_or_default(),
+            ssl: crate::SslMode::from_word(self.config.ssl.as_deref().unwrap_or_default()),
+            ssl_ca: self.config.ssl_ca.clone().unwrap_or_default(),
+            compress: self.config.compress.unwrap_or(false),
             // The Electron app fell back to the host field.
             file_path: self
                 .config
@@ -583,6 +594,30 @@ mod tests {
                 && !written.contains("connectOnStart"),
             "{written}"
         );
+    }
+
+    #[test]
+    fn reads_the_encryption_of_a_connection() {
+        let json = r#"{"name":"a","type":"postgres","config":{"host":"h","port":5432,"user":"u",
+            "ssl":"verified","sslCa":"/ca.pem","compress":true}}"#;
+        let connection: SavedConnection = serde_json::from_str(json).unwrap();
+        let config = connection.connection_config(String::new());
+        assert_eq!(config.ssl, crate::SslMode::Verified);
+        assert_eq!((config.ssl_ca.as_str(), config.compress), ("/ca.pem", true));
+        // Anything else is no encryption, and what is not written does not come back.
+        let none: SavedConnection = serde_json::from_str(
+            r#"{"name":"a","type":"mysql","config":{"host":"h","port":1,"user":"u","ssl":"weird"}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            none.connection_config(String::new()).ssl,
+            crate::SslMode::Off
+        );
+        let plain: SavedConnection = serde_json::from_str(
+            r#"{"name":"a","type":"mysql","config":{"host":"h","port":1,"user":"u"}}"#,
+        )
+        .unwrap();
+        assert!(!serde_json::to_string(&plain).unwrap().contains("ssl"));
     }
 
     #[test]

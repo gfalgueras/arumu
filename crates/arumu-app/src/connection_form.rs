@@ -1,5 +1,6 @@
 //! The add/edit connection dialog.
 
+use arumu_core::SslMode;
 use arumu_core::storage::{CONNECTION_COLORS, SavedConfig, SavedConnection};
 use gpui::{
     AppContext as _, Context, Entity, EventEmitter, IntoElement, ParentElement as _,
@@ -68,6 +69,10 @@ pub struct ConnectionForm {
     connect_timeout: Entity<InputState>,
     query_timeout: Entity<InputState>,
     startup: Entity<TextareaState>,
+    /// 0 off, 1 encrypted, 2 verified, as in [`SslMode`].
+    ssl: usize,
+    ssl_ca: Entity<InputState>,
+    compress: bool,
     pub message: Option<SharedString>,
 }
 
@@ -122,6 +127,13 @@ impl ConnectionForm {
             .and_then(|c| c.color())
             .and_then(|c| CONNECTION_COLORS.iter().position(|k| *k == c));
         let on_start = original.as_ref().is_some_and(|c| c.connects_on_start());
+        let ssl = match SslMode::from_word(config.ssl.as_deref().unwrap_or_default()) {
+            SslMode::Off => 0,
+            SslMode::Encrypted => 1,
+            SslMode::Verified => 2,
+        };
+        let ssl_ca = input(config.ssl_ca.clone().unwrap_or_default(), cx);
+        let compress = config.compress.unwrap_or(false);
         let seconds = |value: Option<u64>| value.map(|s| s.to_string()).unwrap_or_default();
         let connect_timeout = input(seconds(config.connect_timeout), cx);
         let query_timeout = input(seconds(config.query_timeout), cx);
@@ -157,8 +169,15 @@ impl ConnectionForm {
             connect_timeout,
             query_timeout,
             startup,
+            ssl,
+            ssl_ca,
+            compress,
             message,
         }
+    }
+
+    pub(crate) fn pick_ssl(&mut self, index: usize, _: &mut Window, _: &mut Context<Self>) {
+        self.ssl = index;
     }
 
     /// Picks the colour at `index` of the buttons: the first is no colour.
@@ -311,6 +330,16 @@ impl ConnectionForm {
         };
         connection.config.connect_timeout = connect_timeout.filter(|_| !file);
         connection.config.query_timeout = query_timeout;
+        connection.config.ssl = (!file && self.ssl > 0).then(|| {
+            [SslMode::Off, SslMode::Encrypted, SslMode::Verified][self.ssl.min(2)]
+                .word()
+                .to_owned()
+        });
+        connection.config.ssl_ca = (!file && self.ssl == 2)
+            .then(|| text(&self.ssl_ca))
+            .filter(|ca| !ca.is_empty());
+        connection.config.compress =
+            (!file && self.compress && engine.id == "mysql").then_some(true);
         connection.config.startup_script = filled(self.startup.read(cx).value().trim().to_owned());
         connection.set_comment(&text(&self.comment));
         connection.set_color(self.color.map(|i| CONNECTION_COLORS[i]));
@@ -352,6 +381,12 @@ impl Render for ConnectionForm {
             tr("conn.color_purple"),
         ]
         .into();
+        let ssl_labels: Vec<SharedString> = [
+            tr("conn.ssl_off"),
+            tr("conn.ssl_encrypted"),
+            tr("conn.ssl_verified"),
+        ]
+        .into();
         let labels = ENGINES.each_ref().map(|e| SharedString::from(e.label));
         let engines = choices("engine", &labels, self.engine, cx, Self::pick_engine);
         let fields = if ENGINES[self.engine].port == 0 {
@@ -387,6 +422,22 @@ impl Render for ConnectionForm {
                         })),
                 )
                 .child(field("conn.database", &self.database))
+                .child(
+                    v_flex()
+                        .gap_1()
+                        .child(div().text_sm().child(tr("conn.ssl")))
+                        .child(choices("ssl", &ssl_labels, self.ssl, cx, Self::pick_ssl)),
+                )
+                .children((self.ssl == 2).then(|| field("conn.ssl_ca", &self.ssl_ca)))
+                .children((ENGINES[self.engine].id == "mysql").then(|| {
+                    Checkbox::new("compress")
+                        .label(tr("conn.compress"))
+                        .checked(self.compress)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.compress = *checked;
+                            cx.notify();
+                        }))
+                }))
                 .child(field("conn.hidden", &self.hidden))
         };
         v_flex()

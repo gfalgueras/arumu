@@ -2134,6 +2134,61 @@ fn a_connection_can_ask_for_its_password(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_connection_can_be_encrypted_and_compressed(cx: &mut TestAppContext) {
+    let Ok(ca) = std::env::var("ARUMU_TEST_TLS_CA") else {
+        eprintln!("skipped: ARUMU_TEST_TLS_CA is not set");
+        return;
+    };
+    let Some(app) = start(cx, "arumu_ui_tls") else {
+        return;
+    };
+    let (cx, workspace) = (&mut *app.cx, app.workspace.clone());
+    let name = app.name.clone();
+
+    // Written as the form writes it, the options reach the driver when the connection opens.
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, cx| {
+            this.disconnect(&name, cx);
+            for saved in this.saved.iter_mut().filter(|c| c.name == name) {
+                saved.config.ssl = Some("verified".into());
+                saved.config.ssl_ca = Some(ca.clone());
+                saved.config.compress = Some(true);
+            }
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.connect(name.clone(), true, window, cx))
+    });
+    wait(cx, "the encrypted connection", |cx| {
+        cx.read(|cx| workspace.read(cx).sessions.contains_key(&name))
+    });
+    let driver = cx.read(|cx| workspace.read(cx).sessions[&name].driver.clone());
+    let asked = |what: &str| {
+        format!(
+            "SELECT VARIABLE_VALUE FROM information_schema.SESSION_STATUS WHERE VARIABLE_NAME = '{what}'"
+        )
+    };
+    let status = |cx: &mut VisualTestContext, what: &str| {
+        let (driver, sql) = (driver.clone(), asked(what));
+        let runs = cx
+            .foreground_executor()
+            .block_test(crate::backend::run(async move {
+                driver.execute(None, &[sql], &Default::default()).await
+            }));
+        match &runs.unwrap()[0].outcome.as_ref().unwrap()[0] {
+            arumu_core::QueryOutput::Rows(rows) => match &rows.rows[0][0] {
+                Value::Text(text) => text.to_string(),
+                other => panic!("{other:?}"),
+            },
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_ne!(status(cx, "SSL_CIPHER"), "");
+    assert_eq!(status(cx, "COMPRESSION"), "ON");
+    app.finish();
+}
+
+#[gpui::test]
 fn stripes_fill_a_new_table(cx: &mut TestAppContext) {
     cx.update(gpui_component::init);
     let (view, cx) = cx.add_window_view(|window, cx| {

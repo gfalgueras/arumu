@@ -24,6 +24,7 @@ DB = DEV / "mariadb"
 PORT = os.environ.get("ARUMU_DB_PORT", "33917")
 PG = DEV / "postgres"
 PG_PORT = os.environ.get("ARUMU_PG_PORT", "54917")
+TLS = DEV / "tls"
 LANGS = ("en", "es", "ca", "fr")
 ALIASES = {"gpui": "gpui-pre", "gpui-platform": "gpui-pre-platform"}
 DEV_LIBS = ("xkbcommon", "xkbcommon-x11", "xcb", "fontconfig")
@@ -120,6 +121,7 @@ def test(args):
     if with_db:
         # A server of your own can be named instead.
         env.setdefault("ARUMU_TEST_MYSQL", f"127.0.0.1:{PORT}:arumu:arumu")
+        env.setdefault("ARUMU_TEST_TLS_CA", str(tls_files()[0]))
         env.setdefault("ARUMU_TEST_MYSQL_SOCKET", f"{DB}/sock:{PORT}:arumu:arumu")
     if pg_path("pg_ctl") and pg_start() == 0:
         env.setdefault("ARUMU_TEST_PG", f"127.0.0.1:{PG_PORT}:arumu:arumu")
@@ -151,6 +153,20 @@ def db_up():
     return admin("mariadb-admin", "--no-defaults", f"--socket={DB}/sock", "ping").returncode == 0
 
 
+def tls_files():
+    """A self-signed certificate for 127.0.0.1 that the throwaway servers use (made once)."""
+    cert, key = TLS / "cert.pem", TLS / "key.pem"
+    if not cert.exists():
+        TLS.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "3650",
+                        "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1,DNS:localhost",
+                        "-addext", "basicConstraints=critical,CA:FALSE",
+                        "-addext", "extendedKeyUsage=serverAuth",
+                        "-keyout", str(key), "-out", str(cert)], capture_output=True)
+        key.chmod(0o600)
+    return cert, key
+
+
 def db_users():
     """The test user, for the network address and for the socket."""
     made = client("CREATE USER IF NOT EXISTS 'arumu'@'127.0.0.1' IDENTIFIED BY 'arumu';"
@@ -173,6 +189,7 @@ def db_start():
             return 1
     subprocess.Popen(["mariadbd", "--no-defaults", f"--datadir={DB}/data", f"--socket={DB}/sock",
                       f"--port={PORT}", "--bind-address=127.0.0.1", "--skip-name-resolve",
+                      f"--ssl-cert={tls_files()[0]}", f"--ssl-key={tls_files()[1]}",
                       f"--log-error={DB}/error.log"], stdout=subprocess.DEVNULL,
                      stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(200):
@@ -245,7 +262,9 @@ def pg_start():
         if made.returncode:
             print(made.stderr[-600:])
             return 1
-    options = f"-p {PG_PORT} -h 127.0.0.1 -k {PG}"
+    cert, key = tls_files()
+    options = (f"-p {PG_PORT} -h 127.0.0.1 -k {PG} -c ssl=on -c ssl_cert_file={cert} "
+               f"-c ssl_key_file={key}")
     # Its output must not be captured: the server would keep the pipe open.
     started = subprocess.run(
         [pg_path("pg_ctl"), "-D", str(PG / "data"), "-o", options, "-l", str(PG / "log"), "-w", "start"],

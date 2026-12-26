@@ -12,6 +12,7 @@ pub mod sql;
 pub mod sqlite;
 pub mod storage;
 pub mod timeout;
+pub mod tls;
 pub mod transfer;
 pub mod types;
 

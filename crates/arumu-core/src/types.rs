@@ -1,3 +1,34 @@
+/// Whether and how a connection is encrypted.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum SslMode {
+    /// Not at all (PostgreSQL may still agree to it, as it does by default).
+    #[default]
+    Off,
+    /// Encrypted, without checking who the server is.
+    Encrypted,
+    /// Encrypted, and the certificate of the server must be one that is trusted.
+    Verified,
+}
+
+impl SslMode {
+    /// The word the connections file uses.
+    pub fn word(self) -> &'static str {
+        match self {
+            SslMode::Off => "off",
+            SslMode::Encrypted => "encrypted",
+            SslMode::Verified => "verified",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Self {
+        match word {
+            "encrypted" => SslMode::Encrypted,
+            "verified" => SslMode::Verified,
+            _ => SslMode::Off,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct ConnectionConfig {
     /// The database file, for engines that have no server.
@@ -13,6 +44,11 @@ pub struct ConnectionConfig {
     pub query_timeout: u64,
     /// Statements run on each connection as it opens.
     pub startup: String,
+    pub ssl: SslMode,
+    /// A file of certificates to trust, besides the system's, for [`SslMode::Verified`].
+    pub ssl_ca: String,
+    /// Compress what is sent (MySQL).
+    pub compress: bool,
 }
 
 /// One cell. Text is whatever the server sends over the text protocol, so dates
