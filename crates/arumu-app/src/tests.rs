@@ -1214,6 +1214,31 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
     assert!(!text.contains("notes"), "{text}");
     std::fs::remove_file(&dump).unwrap();
 
+    // Connections of a file are added to the saved ones; those already there stay.
+    let shared = dir.join("shared.json");
+    std::fs::write(
+        &shared,
+        r#"[{"name":"extra","type":"sqlite","config":{"host":"","port":0,"user":"","password":"x","filePath":"/tmp/extra.db"}},
+            {"name":"LOCAL","type":"sqlite","config":{"host":"","port":0,"user":""}}]"#,
+    )
+    .unwrap();
+    let path = shared.clone();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.import_connections(path, window, cx))
+    });
+    let names: Vec<String> = cx.read(|cx| {
+        workspace
+            .read(cx)
+            .saved
+            .iter()
+            .map(|c| c.name.clone())
+            .collect()
+    });
+    assert_eq!(names, ["local", "extra"]);
+    let stored = Storage::new(&dir).connections().unwrap();
+    assert_eq!(stored.len(), 2);
+    assert!(stored[1].config.password.is_none());
+
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.disconnect("local", cx)));
     cx.run_until_parked();
     remove_dir(&dir);

@@ -84,7 +84,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [ ] E9. User manager (users, privileges, grants) (MySQL and PostgreSQL)
 - [ ] E10. Command statistics and server uptime
 - [ ] E11. Flush privileges, tables, logs and other FLUSH commands (MySQL)
-- [ ] E12. Export and import the saved connections
+- [x] E12. Export and import the saved connections (connection menu; passwords are never written or read)
 
 ## F. Connection
 

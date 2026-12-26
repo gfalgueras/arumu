@@ -48,6 +48,10 @@ pub(crate) enum TreeAction {
     /// Closes every open database of the connection in the tree.
     CollapseAll,
     DisconnectAll,
+    /// Writes the saved connections to a file, without their passwords.
+    ExportConnections,
+    /// Adds the connections of such a file to the saved ones.
+    ImportConnections,
     SortByName,
     SortBySize,
     /// Runs a `.sql` file on the database.
@@ -79,6 +83,8 @@ impl TreeAction {
             TreeAction::DropObject => "tree.drop_object",
             TreeAction::CollapseAll => "tree.collapse_all",
             TreeAction::DisconnectAll => "tree.disconnect_all",
+            TreeAction::ExportConnections => "tree.export_connections",
+            TreeAction::ImportConnections => "tree.import_connections",
             TreeAction::SortByName => "tree.sort_by_name",
             TreeAction::SortBySize => "tree.sort_by_size",
             TreeAction::RunFile => "tree.run_file",
@@ -118,6 +124,7 @@ pub(crate) fn actions(node: &Node, manage: bool, alter: bool) -> Vec<Vec<TreeAct
             } else {
                 vec![]
             },
+            vec![ExportConnections, ImportConnections],
         ],
         Node::Database { .. } => vec![
             vec![CreateTable, RunFile, ExportDatabase],
@@ -202,6 +209,12 @@ impl Workspace {
                 for name in names {
                     self.disconnect(&name, cx);
                 }
+            }
+            (TreeAction::ExportConnections, Node::Connection { .. }) => {
+                self.export_connections(window, cx)
+            }
+            (TreeAction::ImportConnections, Node::Connection { .. }) => {
+                self.choose_connections(window, cx)
             }
             (TreeAction::CollapseAll, Node::Connection { name, .. }) => {
                 if let Some(session) = self.sessions.get_mut(name) {
@@ -372,6 +385,83 @@ impl Workspace {
             }
             _ => {}
         }
+    }
+
+    /// Asks where, and writes the saved connections there.
+    fn export_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = match arumu_core::storage::export_connections(&self.saved) {
+            Ok(text) => text,
+            Err(error) => return notify_error(window, cx, error),
+        };
+        let home = std::env::home_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&home, Some("connections.json"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let written = cx
+                .background_spawn(async move { std::fs::write(path, text) })
+                .await;
+            let _ = this.update_in(cx, |_, window, cx| match written {
+                Ok(()) => window
+                    .push_notification(Notification::success(tr("tree.connections_exported")), cx),
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
+    }
+
+    /// Asks for a file of connections to add to the saved ones.
+    fn choose_connections(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.import_connections(path, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Adds the connections of a file, keeping the ones saved already.
+    pub(crate) fn import_connections(
+        &mut self,
+        path: std::path::PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let text = match std::fs::read_to_string(&path) {
+            Ok(text) => text,
+            Err(error) => return notify_error(window, cx, error),
+        };
+        let (all, skipped) = match arumu_core::storage::import_connections(&text, &self.saved) {
+            Ok(result) => result,
+            Err(error) => return notify_error(window, cx, error),
+        };
+        let added = all.len() - self.saved.len();
+        if added > 0 {
+            if let Err(error) = self.storage.save_connections(&all) {
+                return notify_error(window, cx, format!("connections.json: {error}"));
+            }
+            self.saved = all;
+            self.rebuild(cx);
+        }
+        let message = rust_i18n::t!(
+            "tree.connections_imported",
+            added = added,
+            skipped = skipped
+        );
+        window.push_notification(Notification::success(message.to_string()), cx);
     }
 
     /// Lists the tables of a database in a window where some are chosen to be written to a file.

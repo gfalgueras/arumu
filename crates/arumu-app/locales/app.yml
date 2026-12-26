@@ -250,3 +250,7 @@ tree.collapse_all: { en: Collapse all, es: Contraer todo, ca: Contraure-ho tot, 
 tree.disconnect_all: { en: Disconnect all, es: Desconectar todas, ca: Desconnectar-les totes, fr: Tout déconnecter }
 tree.sort_by_name: { en: Sort tables by name, es: Ordenar tablas por nombre, ca: Ordenar taules per nom, fr: Trier les tables par nom }
 tree.sort_by_size: { en: Sort tables by size, es: Ordenar tablas por tamaño, ca: Ordenar taules per mida, fr: Trier les tables par taille }
+tree.export_connections: { en: Export connections…, es: Exportar conexiones…, ca: Exportar connexions…, fr: Exporter les connexions… }
+tree.import_connections: { en: Import connections…, es: Importar conexiones…, ca: Importar connexions…, fr: Importer des connexions… }
+tree.connections_exported: { en: "Connections exported, without passwords", es: "Conexiones exportadas, sin contraseñas", ca: "Connexions exportades, sense contrasenyes", fr: "Connexions exportées, sans mots de passe" }
+tree.connections_imported: { en: "%{added} added, %{skipped} already there", es: "%{added} añadidas, %{skipped} ya estaban", ca: "%{added} afegides, %{skipped} ja hi eren", fr: "%{added} ajoutées, %{skipped} déjà présentes" }

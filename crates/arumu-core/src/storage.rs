@@ -375,6 +375,45 @@ impl Storage {
     }
 }
 
+/// The connections as a file to hand to someone else: what the saved file holds, without the
+/// passwords.
+pub fn export_connections(connections: &[SavedConnection]) -> Result<String> {
+    let shared: Vec<SavedConnection> = connections
+        .iter()
+        .cloned()
+        .map(|mut c| {
+            c.config.password = None;
+            c
+        })
+        .collect();
+    serde_json::to_string_pretty(&shared).map_err(|e| crate::Error::Invalid(e.to_string()))
+}
+
+/// `existing` with the connections of an exported file added. A name that is already there is
+/// left as it is, and counted in the second value. Passwords in the file are not taken.
+pub fn import_connections(
+    text: &str,
+    existing: &[SavedConnection],
+) -> Result<(Vec<SavedConnection>, usize)> {
+    let incoming: Vec<SavedConnection> = serde_json::from_str(text)
+        .map_err(|e| crate::Error::Invalid(format!("not a list of connections: {e}")))?;
+    let mut all = existing.to_vec();
+    let mut skipped = 0;
+    for mut connection in incoming {
+        if connection.name.trim().is_empty()
+            || all
+                .iter()
+                .any(|c| c.name.eq_ignore_ascii_case(&connection.name))
+        {
+            skipped += 1;
+            continue;
+        }
+        connection.config.password = None;
+        all.push(connection);
+    }
+    Ok((all, skipped))
+}
+
 fn write_atomically(path: &Path, contents: &[u8]) -> Result<()> {
     let temporary = path.with_extension("tmp");
     fs::write(&temporary, contents)?;
@@ -385,6 +424,41 @@ fn write_atomically(path: &Path, contents: &[u8]) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shares_connections_without_their_passwords() {
+        let one = r#"{"name":"a","type":"mysql","color":"red","config":{"host":"h","port":3306,
+            "user":"u","password":"secret","defaultFilter":"sys"}}"#;
+        let two = r#"{"name":"B","type":"postgres","config":{"host":"p","port":5432,"user":"v"}}"#;
+        let saved: Vec<SavedConnection> = serde_json::from_str(&format!("[{one},{two}]")).unwrap();
+        let file = export_connections(&saved).unwrap();
+        assert!(!file.contains("secret"), "{file}");
+        // What else the file had, such as a field of another version, goes along.
+        assert!(
+            file.contains("\"color\": \"red\"") && file.contains("sys"),
+            "{file}"
+        );
+
+        // Into a list that has one of them, under another case: only the other comes in.
+        let mine: Vec<SavedConnection> = serde_json::from_str(&format!("[{two}]")).unwrap();
+        let mine: Vec<SavedConnection> = mine
+            .into_iter()
+            .map(|mut c| {
+                c.name = "b".into();
+                c
+            })
+            .collect();
+        let (all, skipped) = import_connections(&file, &mine).unwrap();
+        assert_eq!(skipped, 1);
+        assert_eq!(
+            all.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(),
+            ["b", "a"]
+        );
+        assert!(all[1].config.password.is_none());
+        // Not a list of connections.
+        assert!(import_connections("{}", &mine).is_err());
+        assert!(import_connections("nonsense", &mine).is_err());
+    }
 
     #[test]
     fn keeps_what_the_electron_app_wrote() {
