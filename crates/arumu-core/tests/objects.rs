@@ -620,3 +620,60 @@ async fn mysql_databases() {
     .await
     .unwrap();
 }
+
+/// A connection the server closed is opened again by the next statement. MySQL keeps no idle
+/// connection (its pool holds none), so each statement opens its own and there is nothing to lose.
+async fn survives_a_closed_connection(engine: &str, variable: &str) {
+    let Some(driver) = server(engine, variable).await else {
+        eprintln!("skipped: {variable} is not set");
+        return;
+    };
+    let Some(killer) = server(engine, variable).await else {
+        return;
+    };
+    let id = |driver: &Connection| {
+        let sql = if driver.syntax() == sql::Syntax::MySql {
+            "SELECT CONNECTION_ID()"
+        } else {
+            "SELECT pg_backend_pid()"
+        };
+        let driver = driver.clone();
+        async move {
+            let runs = driver
+                .execute(None, &[sql.to_owned()], &Default::default())
+                .await
+                .unwrap();
+            let Ok(outputs) = &runs[0].outcome else {
+                panic!("{:?}", runs[0].outcome);
+            };
+            let QueryOutput::Rows(rows) = &outputs[0] else {
+                panic!("{outputs:?}");
+            };
+            match &rows.rows[0][0] {
+                Value::Text(id) => id.parse::<u64>().unwrap(),
+                other => panic!("{other:?}"),
+            }
+        }
+    };
+    let before = id(&driver).await;
+    killer.kill_process(before).await.unwrap();
+    // The server needs a moment to drop it.
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    let mut after = None;
+    for _ in 0..2 {
+        let runs = driver
+            .execute(None, &["SELECT 1".to_owned()], &Default::default())
+            .await;
+        if runs.is_ok_and(|runs| runs[0].outcome.is_ok()) {
+            after = Some(id(&driver).await);
+            break;
+        }
+    }
+    let after = after.expect("the connection to come back");
+    assert_ne!(before, after);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn postgres_survives_a_closed_connection() {
+    survives_a_closed_connection("postgres", "ARUMU_TEST_PG").await;
+}
