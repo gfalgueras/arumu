@@ -20,7 +20,7 @@ use gpui::{
 use gpui_component::Selectable as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
-use gpui_component::input::{Escape, Input, InputEvent, InputState};
+use gpui_component::input::{Escape, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::select::Select;
@@ -539,12 +539,19 @@ impl DataView {
         let current = match value {
             Value::Null => String::new(),
             Value::Text(text) => text.to_string(),
-            Value::Binary(_) => {
-                window.push_notification(Notification::warning(tr("data.binary")), cx);
+            Value::Binary(bytes) => {
+                let dump: SharedString = arumu_core::format::hex_dump(bytes, 2048).into();
+                let size = bytes.len();
+                self.show_binary(row, column, size, dump, window, cx);
                 return;
             }
         };
-        let input = cx.new(|cx| InputState::new(window, cx).default_value(current));
+        // A memo: several lines, as long text needs.
+        let input = cx.new(|cx| {
+            TextareaState::new(window, cx)
+                .rows(10)
+                .default_value(current)
+        });
         let view = cx.weak_entity();
         let title: SharedString = name.clone().into();
 
@@ -569,7 +576,7 @@ impl DataView {
                     })
             };
             dialog.title(title.clone()).w(px(560.)).child(
-                v_flex().gap_3().child(Input::new(&input)).child(
+                v_flex().gap_3().child(Textarea::new(&input)).child(
                     h_flex()
                         .gap_2()
                         .flex_wrap()
@@ -637,6 +644,8 @@ impl DataView {
             CellAction::DuplicateRow => {
                 self.duplicate_row(row, window, cx);
             }
+            CellAction::LoadFile => self.load_file(row, column, window, cx),
+            CellAction::SaveFile => self.save_file(row, column, window, cx),
             CellAction::CopyRows(format) => self.copy_rows(row, format, window, cx),
             CellAction::DeleteRow => {
                 let rows = self.grid.read(cx).delegate().rows_for(row);
@@ -653,6 +662,209 @@ impl DataView {
                 }
             }
         }
+    }
+
+    /// A dialog with the bytes of a cell as a hex dump, which can be written to a file or replaced
+    /// by one.
+    fn show_binary(
+        &mut self,
+        row: usize,
+        column: usize,
+        size: usize,
+        dump: SharedString,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let view = cx.weak_entity();
+        window.open_dialog(cx, move |dialog, _, cx| {
+            let act = |id: &'static str, label: &'static str, action: CellAction| {
+                let view = view.clone();
+                Button::new(id)
+                    .label(tr(label))
+                    .on_click(move |_, window, cx| {
+                        window.close_dialog(cx);
+                        let (view, action) = (view.clone(), action.clone());
+                        window.defer(cx, move |window, cx| {
+                            let _ = view
+                                .update(cx, |this, cx| this.act(action, row, column, window, cx));
+                        });
+                    })
+            };
+            dialog
+                .title(rust_i18n::t!("data.binary_size", size = size).to_string())
+                .w(px(640.))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .child(
+                            div()
+                                .id("hex-dump")
+                                .max_h(px(320.))
+                                .overflow_scroll()
+                                .p_2()
+                                .rounded(cx.theme().radius)
+                                .bg(cx.theme().muted)
+                                .font_family(cx.theme().mono_font_family.clone())
+                                .text_xs()
+                                .whitespace_nowrap()
+                                .child(dump.clone()),
+                        )
+                        .child(
+                            h_flex()
+                                .gap_2()
+                                .justify_end()
+                                .child(act("hex-save", "cell.save_file", CellAction::SaveFile))
+                                .child(act("hex-load", "cell.load_file", CellAction::LoadFile)),
+                        ),
+                )
+        });
+    }
+
+    /// Asks for a file to put in the cell.
+    fn load_file(
+        &mut self,
+        row: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let paths = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: None,
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(paths))) = paths.await else {
+                return;
+            };
+            let Some(path) = paths.into_iter().next() else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.set_from_file(row, column, path, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Sets the cell to what `path` holds: bytes for a binary column, text for the others.
+    pub(crate) fn set_from_file(
+        &mut self,
+        row: usize,
+        column: usize,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(source) = &self.source else { return };
+        let Some(key) = self.key_of(row, cx) else {
+            return window.push_notification(Notification::warning(tr("data.no_key")), cx);
+        };
+        let Some(name) = self
+            .grid
+            .read(cx)
+            .delegate()
+            .data
+            .columns
+            .get(column)
+            .cloned()
+        else {
+            return;
+        };
+        let binary = source
+            .columns
+            .iter()
+            .find(|c| c.name == name)
+            .is_some_and(|c| arumu_core::search::is_binary(&c.column_type));
+        let target = (
+            source.driver.clone(),
+            source.database.clone(),
+            source.table.clone(),
+        );
+        cx.spawn_in(window, async move |this, cx| {
+            let value = backend::run(async move {
+                let bytes = std::fs::read(path)?;
+                Ok(if binary {
+                    Value::Binary(bytes.into())
+                } else {
+                    let text = String::from_utf8(bytes).map_err(|_| {
+                        arumu_core::Error::Invalid("the file is not text, and the column is".into())
+                    })?;
+                    Value::text(text)
+                })
+            })
+            .await;
+            let _ = this.update_in(cx, |_, window, cx| match value {
+                // The file was chosen, and its contents are too long to read as a statement.
+                Ok(value) => {
+                    let edit = RowEdit::Update {
+                        key,
+                        column: name,
+                        value: CellValue::Value(value),
+                    };
+                    Self::apply((target.0, target.1, target.2, vec![edit]), window, cx)
+                }
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
+    }
+
+    /// Asks where to write the value of a cell.
+    fn save_file(
+        &mut self,
+        row: usize,
+        column: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let home = std::env::home_dir().unwrap_or_default();
+        let path = cx.prompt_for_new_path(&home, Some("value"));
+        cx.spawn_in(window, async move |this, cx| {
+            let Ok(Ok(Some(path))) = path.await else {
+                return;
+            };
+            let _ = this.update_in(cx, |this, window, cx| {
+                this.write_cell(row, column, path, window, cx)
+            });
+        })
+        .detach();
+    }
+
+    /// Writes the value of a cell to `path`: its bytes, or its text.
+    pub(crate) fn write_cell(
+        &mut self,
+        row: usize,
+        column: usize,
+        path: PathBuf,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let bytes: Vec<u8> = match self
+            .grid
+            .read(cx)
+            .delegate()
+            .data
+            .rows
+            .get(row)
+            .and_then(|r| r.get(column))
+        {
+            Some(Value::Text(text)) => text.as_bytes().to_vec(),
+            Some(Value::Binary(bytes)) => bytes.to_vec(),
+            _ => {
+                return window
+                    .push_notification(Notification::warning(tr("cell.nothing_to_save")), cx);
+            }
+        };
+        cx.spawn_in(window, async move |this, cx| {
+            let written = backend::run(async move { Ok(std::fs::write(path, bytes)?) }).await;
+            let _ = this.update_in(cx, |_, window, cx| match written {
+                Ok(()) => window.push_notification(Notification::success(tr("data.exported")), cx),
+                Err(error) => notify_error(window, cx, error),
+            });
+        })
+        .detach();
     }
 
     /// Copies the rows an action on `row` is for, written in `format`.

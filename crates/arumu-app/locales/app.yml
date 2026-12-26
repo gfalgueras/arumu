@@ -377,3 +377,7 @@ compare.run: { en: Compare, es: Comparar, ca: Compara, fr: Comparer }
 compare.same: { en: The structure is the same, es: La estructura es la misma, ca: L'estructura és la mateixa, fr: La structure est identique }
 compare.missing: { en: (missing), es: (no existe), ca: (no existeix), fr: (absent) }
 compare.nothing: { en: "There is no other table to compare with: expand a database first", es: "No hay otra tabla con la que comparar: expande antes una base de datos", ca: "No hi ha cap altra taula amb què comparar: expandeix abans una base de dades", fr: "Aucune autre table à comparer : développez d'abord une base" }
+cell.load_file: { en: Load from file…, es: Cargar desde un archivo…, ca: Carrega des d'un fitxer…, fr: Charger depuis un fichier… }
+cell.save_file: { en: Save to file…, es: Guardar en un archivo…, ca: Desa en un fitxer…, fr: Enregistrer dans un fichier… }
+cell.nothing_to_save: { en: The cell has no value to save, es: La celda no tiene valor que guardar, ca: La cel·la no té cap valor per desar, fr: La cellule n'a pas de valeur à enregistrer }
+data.binary_size: { en: "Binary value, %{size} bytes", es: "Valor binario, %{size} bytes", ca: "Valor binari, %{size} bytes", fr: "Valeur binaire, %{size} octets" }

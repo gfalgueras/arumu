@@ -47,6 +47,10 @@ pub enum CellAction {
     DeleteRow,
     /// Copies the rows the action is for, written in a format.
     CopyRows(RowFormat),
+    /// Puts the contents of a file in the cell.
+    LoadFile,
+    /// Writes the value of the cell to a file.
+    SaveFile,
 }
 
 /// The cell being edited in place.
@@ -323,6 +327,8 @@ fn cell_menu(
         .item(item(tr("cell.paste"), CellAction::Paste))
         .separator()
         .item(item(tr("cell.edit"), CellAction::Edit))
+        .item(item(tr("cell.load_file"), CellAction::LoadFile))
+        .item(item(tr("cell.save_file"), CellAction::SaveFile))
         .item(item(
             tr("edit.set_null"),
             CellAction::Set(CellValue::Value(Value::Null)),

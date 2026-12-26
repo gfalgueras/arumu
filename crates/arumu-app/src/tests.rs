@@ -1301,6 +1301,44 @@ fn add_and_browse_an_sqlite_file(cx: &mut TestAppContext) {
         wait(cx, "the plain rows", |cx| {
             cx.read(|cx| data.read(cx).grid.read(cx).delegate().lead() == 0)
         });
+        // A cell is filled from a file, written to one, and put back.
+        let body = |cx: &mut VisualTestContext| {
+            cx.read(
+                |cx| match &data.read(cx).grid.read(cx).delegate().data.rows[0][1] {
+                    Value::Text(t) => t.to_string(),
+                    other => format!("{other:?}"),
+                },
+            )
+        };
+        let file = dir.join("memo.txt");
+        std::fs::write(&file, "from a file\nsecond line").unwrap();
+        cx.update(|window, cx| {
+            data.update(cx, |this, cx| {
+                this.set_from_file(0, 1, file.clone(), window, cx)
+            })
+        });
+        wait(cx, "the cell to take the file", |cx| {
+            body(cx) == "from a file\nsecond line"
+        });
+        let saved = dir.join("saved.txt");
+        cx.update(|window, cx| {
+            data.update(cx, |this, cx| {
+                this.write_cell(0, 1, saved.clone(), window, cx)
+            })
+        });
+        wait(cx, "the cell to be written", |_| saved.exists());
+        cx.run_until_parked();
+        assert_eq!(
+            std::fs::read_to_string(&saved).unwrap(),
+            "from a file\nsecond line"
+        );
+        std::fs::write(&file, "hi").unwrap();
+        cx.update(|window, cx| {
+            data.update(cx, |this, cx| {
+                this.set_from_file(0, 1, file.clone(), window, cx)
+            })
+        });
+        wait(cx, "the cell to be put back", |cx| body(cx) == "hi");
         let out = dir.join("exported");
         std::fs::create_dir_all(&out).unwrap();
         let write = |cx: &mut VisualTestContext, format, scope, name: &str| {

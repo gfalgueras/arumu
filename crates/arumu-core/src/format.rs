@@ -420,6 +420,35 @@ pub fn format_rows<D: Dialect + ?Sized>(
     out
 }
 
+/// A hex dump of the first `limit` bytes, sixteen to a line, with the offset and the text.
+pub fn hex_dump(bytes: &[u8], limit: usize) -> String {
+    let mut out = String::new();
+    for (line, chunk) in bytes
+        .iter()
+        .take(limit)
+        .collect::<Vec<_>>()
+        .chunks(16)
+        .enumerate()
+    {
+        let hex: Vec<String> = chunk.iter().map(|b| format!("{:02X}", **b)).collect();
+        let text: String = chunk
+            .iter()
+            .map(|b| {
+                if (0x20..0x7f).contains(*b) {
+                    **b as char
+                } else {
+                    '.'
+                }
+            })
+            .collect();
+        out += &format!("{:08X}  {:<47}  {text}\n", line * 16, hex.join(" "));
+    }
+    if bytes.len() > limit {
+        out += &format!("… {} more bytes\n", bytes.len() - limit);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -517,6 +546,20 @@ mod tests {
             is_numeric("int(11) unsigned") && is_numeric("DECIMAL(10,2)") && is_numeric("bigint")
         );
         assert!(!is_numeric("varchar(10)") && !is_numeric("interval") && !is_numeric("point"));
+    }
+
+    #[test]
+    fn dumps_bytes_in_hex_and_text() {
+        let dump = hex_dump(b"Hello, world!\x00\x01 and more", 20);
+        let first = dump.lines().next().unwrap();
+        assert!(first.starts_with("00000000  48 65 6C 6C 6F"), "{first}");
+        assert!(first.ends_with("Hello, world!.. "), "{first:?}");
+        assert_eq!(
+            dump.lines().nth(1).unwrap().split("  ").next(),
+            Some("00000010")
+        );
+        assert!(dump.ends_with("… 4 more bytes\n"), "{dump}");
+        assert_eq!(hex_dump(b"", 10), "");
     }
 
     #[test]

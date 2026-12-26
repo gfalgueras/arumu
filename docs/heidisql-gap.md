@@ -46,7 +46,7 @@ Already in the Rust app and therefore not listed: saved connections (MySQL/Maria
 - [x] C6. Find text in the loaded rows (Ctrl+F)
 - [ ] C7. Foreign key lookup: dropdown of the referenced rows when editing a key column
 - [ ] C8. Date and time picker for date columns
-- [ ] C9. Memo editor for long text and a hex/image viewer for binary cells; load file into a cell, save cell to a file
+- [x] C9. Memo editor (several lines) for text cells, hex dump of binary cells, load a file into a cell and save a cell to a file (no image viewer)
 - [x] C10. Export the shown page, the marked rows or all matching rows to any text format or an Excel workbook
 - [x] C11. Export the result of a query tab (button beside its status, same formats)
 - [ ] C12. Post or cancel edits in a batch

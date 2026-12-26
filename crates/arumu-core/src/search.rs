@@ -11,8 +11,8 @@ pub struct Hit {
     pub rows: u64,
 }
 
-/// Types whose bytes are not text to look in.
-fn is_binary(column_type: &str) -> bool {
+/// Types whose bytes are not text: to look in, or to show as such.
+pub fn is_binary(column_type: &str) -> bool {
     let kind = column_type.to_ascii_lowercase();
     [
         "blob",
