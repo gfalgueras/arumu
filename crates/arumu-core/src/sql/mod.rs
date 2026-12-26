@@ -1,6 +1,7 @@
 mod dml;
 pub mod edit;
 mod filter;
+pub mod functions;
 pub mod objects;
 pub mod params;
 mod statements;

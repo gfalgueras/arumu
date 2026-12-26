@@ -261,3 +261,10 @@ export_db.to_file: { en: One file, es: Un archivo, ca: Un fitxer, fr: Un fichier
 export_db.to_clipboard: { en: Clipboard, es: Portapapeles, ca: Porta-retalls, fr: Presse-papiers }
 export_db.to_folder: { en: "A file per table, in a folder", es: "Un archivo por tabla, en una carpeta", ca: "Un fitxer per taula, en una carpeta", fr: "Un fichier par table, dans un dossier" }
 query.parameters: { en: Values of the parameters, es: Valores de los parámetros, ca: Valors dels paràmetres, fr: Valeurs des paramètres }
+query.functions: { en: Insert a function, es: Insertar una función, ca: Inserir una funció, fr: Insérer une fonction }
+functions.text: { en: Text, es: Texto, ca: Text, fr: Texte }
+functions.number: { en: Numbers, es: Números, ca: Nombres, fr: Nombres }
+functions.date: { en: Date and time, es: Fecha y hora, ca: Data i hora, fr: Date et heure }
+functions.aggregate: { en: Aggregates, es: Agregación, ca: Agregació, fr: Agrégation }
+functions.control: { en: Control, es: Control, ca: Control, fr: Contrôle }
+functions.documents: { en: JSON, es: JSON, ca: JSON, fr: JSON }

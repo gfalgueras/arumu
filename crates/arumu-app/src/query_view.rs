@@ -4,6 +4,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
+use arumu_core::sql::functions;
 use arumu_core::sql::params::{bind, literal, parameters};
 use arumu_core::sql::{Syntax, split_statements, statement_at};
 use arumu_core::storage::{HistoryEntry, Storage};
@@ -17,6 +18,7 @@ use gpui_component::WindowExt as _;
 use gpui_component::button::{Button, ButtonVariants as _};
 use gpui_component::checkbox::Checkbox;
 use gpui_component::input::{Editor, EditorState, Input, InputEvent, InputState};
+use gpui_component::menu::{DropdownMenu as _, PopupMenuItem};
 use gpui_component::notification::Notification;
 use gpui_component::resizable::{ResizableState, resizable_panel, v_resizable};
 use gpui_component::tab::{Tab, TabBar};
@@ -249,6 +251,23 @@ impl QueryView {
             });
         })
         .detach();
+    }
+
+    /// Writes a function where the cursor is, with the cursor inside its parentheses.
+    pub(crate) fn insert_function(
+        &mut self,
+        name: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (text, back) = functions::snippet(name);
+        self.editor.update(cx, |editor, cx| {
+            editor.insert(text, window, cx);
+            let at = editor.cursor() - back;
+            editor.set_selected_range(at..at, cx);
+        });
+        self.editor
+            .update(cx, |editor, cx| editor.focus(window, cx));
     }
 
     /// Lays out the selection, or the whole script when nothing is selected.
@@ -609,6 +628,44 @@ impl Render for QueryView {
                                 cx.listener(|this, _, window, cx| this.save_file(window, cx)),
                             ),
                     )
+                    .child({
+                        let view = cx.entity();
+                        let syntax = self.syntax();
+                        Button::new("functions")
+                            .icon(KitIcon::SquareFunction)
+                            .tooltip(tr("query.functions"))
+                            .dropdown_menu(move |menu, window, cx| {
+                                functions::functions(syntax).into_iter().fold(
+                                    menu,
+                                    |menu, (kind, names)| {
+                                        let view = view.clone();
+                                        menu.submenu(
+                                            kind_label(kind),
+                                            window,
+                                            cx,
+                                            move |sub, _, _| {
+                                                names.iter().fold(sub, |sub, name| {
+                                                    let (view, name) = (view.clone(), *name);
+                                                    sub.item(PopupMenuItem::new(name).on_click(
+                                                        move |_, window, cx| {
+                                                            let view = view.clone();
+                                                            // Once the menu has gone, so that the editor has the focus.
+                                                            window.defer(cx, move |window, cx| {
+                                                                view.update(cx, |this, cx| {
+                                                                    this.insert_function(
+                                                                        name, window, cx,
+                                                                    )
+                                                                });
+                                                            });
+                                                        },
+                                                    ))
+                                                })
+                                            },
+                                        )
+                                    },
+                                )
+                            })
+                    })
                     .child(
                         Button::new("format")
                             .icon(KitIcon::WandSparkles)
@@ -649,5 +706,18 @@ impl Render for QueryView {
                         .child(resizable_panel().child(results)),
                 ),
             )
+    }
+}
+
+/// The name of a group of functions.
+fn kind_label(kind: functions::Kind) -> SharedString {
+    use functions::Kind;
+    match kind {
+        Kind::Text => tr("functions.text"),
+        Kind::Number => tr("functions.number"),
+        Kind::Date => tr("functions.date"),
+        Kind::Aggregate => tr("functions.aggregate"),
+        Kind::Control => tr("functions.control"),
+        Kind::Json => tr("functions.documents"),
     }
 }

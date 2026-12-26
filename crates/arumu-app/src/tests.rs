@@ -615,6 +615,24 @@ fn browse_edit_and_query(cx: &mut TestAppContext) {
         })
     });
 
+    // A function chosen from the menu is written at the cursor, with the cursor inside it.
+    cx.update(|window, cx| {
+        query.update(cx, |this, cx| {
+            this.editor
+                .update(cx, |e, cx| e.set_value("SELECT ", window, cx));
+            this.editor.update(cx, |e, cx| {
+                let end = e.value().len();
+                e.set_selected_range(end..end, cx);
+            });
+            this.insert_function("LOWER", window, cx);
+        })
+    });
+    cx.read(|cx| {
+        let editor = query.read(cx).editor.read(cx);
+        assert_eq!(editor.value().to_string(), "SELECT LOWER()");
+        assert_eq!(editor.selected_range(), 13..13);
+    });
+
     // Parameters with a colon are asked for, and what is typed goes in as a value.
     cx.update(|window, cx| {
         query.update(cx, |this, cx| {
