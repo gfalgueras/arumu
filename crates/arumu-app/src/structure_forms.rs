@@ -16,6 +16,7 @@ use gpui_component::select::{SearchableVec, Select, SelectState};
 use gpui_component::{IndexPath, h_flex, v_flex};
 
 use crate::column_type::{self, TypeParts};
+use crate::default_kind::{DefaultKind, KINDS, classify, compose, has_on_update, with_on_update};
 use crate::tr;
 use crate::ui::choices;
 
@@ -126,7 +127,11 @@ pub struct ColumnForm {
     numeric: Vec<String>,
     /// The type as the column had it, for its spelling and what follows the length.
     parts: TypeParts,
+    /// What kind of default, and what was typed for a text or an expression.
+    default_kind: Choice,
     default: Entity<InputState>,
+    /// Whether the column is refreshed with the time of each change, which MySQL has.
+    on_update: bool,
     comment: Entity<InputState>,
     collation: Entity<InputState>,
     expression: Entity<InputState>,
@@ -197,6 +202,7 @@ impl ColumnForm {
             SharedString::from(rust_i18n::t!("schema.position_after", column = name).to_string())
         }));
         let (expression, stored) = shown.generated.clone().unwrap_or_default();
+        let default = classify(shown.default.as_deref());
         // Where a new column goes: after the one that was selected.
         let position = match (index, after) {
             (None, Some(after)) if after < others.len() => 2 + after,
@@ -211,7 +217,14 @@ impl ColumnForm {
             unsigned_ok,
             numeric,
             parts,
-            default: input(shown.default.as_deref().unwrap_or(""), window, cx),
+            default_kind: choice(
+                KINDS.map(|k| tr(k.label())).to_vec(),
+                KINDS.iter().position(|k| *k == default.0).unwrap_or(0),
+                window,
+                cx,
+            ),
+            default: input(&default.1, window, cx),
+            on_update: has_on_update(&shown.extra),
             comment: input(&shown.comment, window, cx),
             collation: input(shown.collation.as_deref().unwrap_or(""), window, cx),
             expression: input(&expression, window, cx),
@@ -228,6 +241,31 @@ impl ColumnForm {
     fn can_be_unsigned(&self, cx: &Context<Self>) -> bool {
         let picked = &self.types[selected(&self.type_choice, cx)];
         self.unsigned_ok && self.numeric.iter().any(|t| t.eq_ignore_ascii_case(picked))
+    }
+
+    /// Picks the kind of default, types for it and sets `ON UPDATE`, as the dialog's controls do.
+    #[cfg(test)]
+    pub(crate) fn set_default(
+        &mut self,
+        kind: DefaultKind,
+        typed: &str,
+        on_update: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let at = KINDS.iter().position(|k| *k == kind).unwrap();
+        self.default_kind.update(cx, |state, cx| {
+            state.set_selected_index(Some(IndexPath::new(at)), window, cx)
+        });
+        self.default.update(cx, |input, cx| {
+            input.set_value(typed.to_owned(), window, cx)
+        });
+        self.on_update = on_update;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn save(&mut self, cx: &mut Context<Self>) {
+        self.submit(cx)
     }
 
     fn submit(&mut self, cx: &mut Context<Self>) {
@@ -256,8 +294,16 @@ impl ColumnForm {
             column_type,
             nullable: self.nullable,
             primary_key: false,
-            default: filled(text(&self.default)),
-            extra,
+            default: compose(
+                KINDS[selected(&self.default_kind, cx)],
+                self.default.read(cx).value().as_ref(),
+                self.unsigned_ok,
+            ),
+            extra: if self.unsigned_ok {
+                with_on_update(&extra, self.on_update)
+            } else {
+                extra
+            },
             comment: self.comment.read(cx).value().to_string(),
             collation: filled(text(&self.collation)),
             generated: filled(text(&self.expression)).map(|e| (e, self.stored)),
@@ -324,10 +370,32 @@ impl Render for ColumnForm {
                             })),
                     ),
             )
-            .child(field(
-                "schema.default_expression",
-                Input::new(&self.default),
-            ))
+            .child(
+                h_flex()
+                    .gap_2()
+                    .items_end()
+                    .child(
+                        field("schema.default_kind", Select::new(&self.default_kind)).w(px(180.)),
+                    )
+                    .children(
+                        matches!(
+                            KINDS[selected(&self.default_kind, cx)],
+                            DefaultKind::Text | DefaultKind::Expression
+                        )
+                        .then(|| div().flex_1().child(Input::new(&self.default))),
+                    )
+                    .children(self.unsigned_ok.then(|| {
+                        div().pb_2().child(
+                            Checkbox::new("on-update")
+                                .label("ON UPDATE CURRENT_TIMESTAMP")
+                                .checked(self.on_update)
+                                .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.on_update = *checked;
+                                    cx.notify();
+                                })),
+                        )
+                    })),
+            )
             .child(
                 h_flex()
                     .gap_2()

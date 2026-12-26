@@ -7,6 +7,7 @@ mod column_type;
 mod completion;
 mod connection_form;
 mod data_view;
+mod default_kind;
 mod export_db;
 mod filters;
 mod grid;

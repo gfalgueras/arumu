@@ -97,7 +97,6 @@ schema.name: { en: Name, es: Nombre, ca: Nom, fr: Nom }
 schema.type: { en: Type, es: Tipo, ca: Tipus, fr: Type }
 schema.nullable: { en: "NULL", es: "NULL", ca: "NULL", fr: "NULL" }
 schema.default: { en: Default, es: Por defecto, ca: Per defecte, fr: Par défaut }
-schema.default_expression: { en: "Default (SQL expression, e.g. 'text', 0 or NULL)", es: "Por defecto (expresión SQL, p. ej. 'texto', 0 o NULL)", ca: "Per defecte (expressió SQL, p. ex. 'text', 0 o NULL)", fr: "Par défaut (expression SQL, ex. 'texte', 0 ou NULL)" }
 schema.extra: { en: Extra, es: Extra, ca: Extra, fr: Extra }
 schema.comment: { en: Comment, es: Comentario, ca: Comentari, fr: Commentaire }
 schema.collation: { en: Collation, es: Cotejamiento, ca: Col·lació, fr: Interclassement }
@@ -241,3 +240,8 @@ schema.option_row_format: { en: Row format, es: Formato de fila, ca: Format de f
 schema.option_collation: { en: Collation, es: Cotejamiento, ca: Ordenació, fr: Collation }
 schema.option_comment: { en: Comment, es: Comentario, ca: Comentari, fr: Commentaire }
 schema.option_auto_increment: { en: Auto-increment, es: Auto-incremento, ca: Auto-increment, fr: Auto-incrément }
+schema.default_kind: { en: Default, es: Valor por defecto, ca: Valor per defecte, fr: Valeur par défaut }
+schema.default_none: { en: None, es: Ninguno, ca: Cap, fr: Aucune }
+schema.default_null: { en: NULL, es: NULL, ca: NULL, fr: NULL }
+schema.default_text: { en: Text, es: Texto, ca: Text, fr: Texte }
+schema.default_expression_kind: { en: Expression, es: Expresión, ca: Expressió, fr: Expression }

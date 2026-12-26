@@ -1155,6 +1155,92 @@ impl TableDelegate for TwoRows {
     }
 }
 
+/// The dialog of a column, in a window of its own.
+struct ColumnDialog(Entity<crate::structure_forms::ColumnForm>);
+
+impl Render for ColumnDialog {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.0.clone()
+    }
+}
+
+static FAMILIES: [arumu_core::TypeFamily; 1] = [arumu_core::TypeFamily {
+    name: "Integer",
+    types: &["INT", "VARCHAR"],
+}];
+
+/// A column's default is chosen by kind and comes out as SQL; `ON UPDATE` goes in and out.
+#[gpui::test]
+fn column_defaults_are_chosen_by_kind(cx: &mut TestAppContext) {
+    use crate::default_kind::DefaultKind;
+    use crate::structure_forms::{ColumnForm, Submitted};
+    cx.update(gpui_component::init);
+    let column = ColumnInfo {
+        name: "seen".into(),
+        column_type: "timestamp".into(),
+        nullable: true,
+        default: Some("'it''s'".into()),
+        extra: "DEFAULT_GENERATED on update CURRENT_TIMESTAMP".into(),
+        ..Default::default()
+    };
+    let columns = vec![column];
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        ColumnDialog(
+            cx.new(|cx| ColumnForm::new(&columns, Some(0), None, &FAMILIES, true, window, cx)),
+        )
+    });
+    let form = cx.read(|cx| view.read(cx).0.clone());
+    let sent = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let log = sent.clone();
+    let _watch = cx.update(|_, cx| {
+        cx.subscribe(&form, move |_, change: &Submitted, _| {
+            if let Some(SchemaChange::ModifyColumn { column, .. }) = change.0.first() {
+                log.borrow_mut()
+                    .push((column.default.clone(), column.extra.clone()));
+            }
+        })
+    });
+    let save = |cx: &mut VisualTestContext, kind, typed: &str, on_update| {
+        cx.update(|window, cx| {
+            form.update(cx, |form, cx| {
+                form.set_default(kind, typed, on_update, window, cx);
+                form.save(cx);
+            })
+        });
+        cx.run_until_parked();
+    };
+    // What the column has shows as it is, and saving it again changes nothing.
+    cx.update(|_, cx| form.update(cx, |form, cx| form.save(cx)));
+    cx.run_until_parked();
+    assert_eq!(
+        sent.borrow().last().cloned(),
+        Some((
+            Some("'it''s'".to_owned()),
+            "DEFAULT_GENERATED on update CURRENT_TIMESTAMP".to_owned()
+        ))
+    );
+    save(cx, DefaultKind::Text, "o'k", false);
+    assert_eq!(
+        sent.borrow().last().cloned(),
+        Some((Some("'o''k'".to_owned()), "DEFAULT_GENERATED".to_owned()))
+    );
+    save(cx, DefaultKind::Null, "ignored", true);
+    assert_eq!(
+        sent.borrow().last().cloned(),
+        Some((
+            Some("NULL".to_owned()),
+            "DEFAULT_GENERATED on update CURRENT_TIMESTAMP".to_owned()
+        ))
+    );
+    save(cx, DefaultKind::Expression, "CURRENT_TIMESTAMP", true);
+    assert_eq!(
+        sent.borrow().last().map(|(d, _)| d.clone()),
+        Some(Some("CURRENT_TIMESTAMP".to_owned()))
+    );
+    save(cx, DefaultKind::Nothing, "ignored", true);
+    assert_eq!(sent.borrow().last().map(|(d, _)| d.clone()), Some(None));
+}
+
 struct Striped(Entity<TableState<TwoRows>>);
 
 impl Render for Striped {
